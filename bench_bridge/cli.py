@@ -66,6 +66,11 @@ HELD_FAILS_FILE = "unsent_fails.json"   # 0.8.6: failures the server was not tol
 _REQUEST_KEY_RE = re.compile(r"\A[A-Za-z0-9_-]{8,64}\Z")
 _REQUEST_ID_RE = re.compile(r"\A[0-9a-fA-F-]{8,64}\Z")
 STARTUP_FILE = "bench-bridge.cmd"
+# 0.9.9: said beside the share where most of the beats clipped (reading.mostly_clipped): what
+# clipping moves, and where to look. The bridge only says it, and changes no sound setting. The
+# place is the one Timegrapher's user guide names (chapter 3, Automatic Gain).
+WHERE_TO_LOOK = ("Clipping moves the amplitude and the beat error: look at the microphone's level and "
+                 "its automatic gain (the AGC box in its Properties in Windows' Sound control panel).")
 _pause = time.sleep         # tests replace it, so a waiting loop takes no time
 
 
@@ -205,6 +210,22 @@ def _post(client: backoffice.Client, payload: dict, *, kept: str = "") -> int:
 
 
 # ─────────────────────────── A take ───────────────────────────
+
+def _say_reading(payload: dict, indent: str = "") -> None:
+    """A reading's line on the console, and where to look when most of its beats clipped (0.9.9)."""
+    say(f"{indent}Reading: {reading.summary(payload)}")
+    if reading.mostly_clipped(payload.get("clipped_fraction")):
+        say(indent + WHERE_TO_LOOK)
+
+
+def _clipped_sentence(share) -> str:
+    """What a test's line says of its first read's sound (0.9.9): the share of the beats that
+    clipped, and where to look when most did. "" when there is nothing to say."""
+    words = reading.clipped_words(share)
+    if not words:
+        return ""
+    return f" The {words}." + (f" {WHERE_TO_LOOK}" if reading.mostly_clipped(share) else "")
+
 
 def _take_folder(label: str, key: str) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%S")
@@ -474,7 +495,7 @@ def cmd_read(args) -> int:
     except reading.NoReading as exc:
         log.warning("read %s: no reading", key)
         raise Stop(f"Timegrapher gave no reading: {exc}") from None
-    say(f"Reading: {reading.summary(payload)}")
+    _say_reading(payload)
     outbox.put(payload)
     code = _post(client, payload)
     _prune(settings)
@@ -908,7 +929,7 @@ def _do_request(client: backoffice.Client, settings: config.Settings, cmd: list,
     except KeyboardInterrupt:
         _fail(client, rid, "bridge_stopped")
         raise
-    say(f"         Reading: {reading.summary(payload)}")
+    _say_reading(payload, "         ")
     kept = "The reading is kept and will be sent when the server answers again."
     try:
         outbox.put(payload)
@@ -1029,7 +1050,8 @@ def _begin_recording(client: backoffice.Client, settings: config.Settings, cmd, 
                                             "was set up on, and start the test again. In another "
                                             "port it can count as a new microphone: set the stand "
                                             "on it again (`bench-bridge stations set`)."}.get(exc.code, "")
-            say(f"{_stamp()} {run.label or 'A Power Reserve Test'}: {exc} Nothing is recording.{advice}")
+            say(f"{_stamp()} {run.label or 'A Power Reserve Test'}: {exc} Nothing is recording.{advice}"
+                f"{_clipped_sentence(run.first_clipped)}")
         except (timegrapher.TimegrapherError, OSError) as exc:
             reason = "timegrapher_missing"
             log.warning("run %s: the recorder could not start after the first read", run.id)
@@ -1037,7 +1059,8 @@ def _begin_recording(client: backoffice.Client, settings: config.Settings, cmd, 
         else:
             log.info("run %s: the first read found %s bph; recording at that rate", run.id, rate)
             say(f"{_stamp()} {run.label or 'A Power Reserve Test'}: {rate:,} bph found in the first "
-                f"{runs.FIRST_READ_S} seconds. Recording at that rate until the watch stops.")
+                f"{runs.FIRST_READ_S} seconds. Recording at that rate until the watch stops."
+                f"{_clipped_sentence(run.first_clipped)}")
             return True
     if _fail_run(client, run.id, reason):
         runs.finish(run, "failed")
@@ -1768,8 +1791,10 @@ LISTEN_SECONDS = config.MIN_SECONDS
 def _listen(cmd: list, devices: list) -> dict:
     """Listen to every microphone in `devices` (ids; "" is the default input) at
     once for LISTEN_SECONDS and return what each heard, by id: {"heard": bool,
-    "bph", "amplitude", "peak_dbfs"} or {"error": words}. Nothing is sent; each take
-    is recorded into a folder of its own under the data folder and deleted after."""
+    "bph", "amplitude", "clipped"} or {"error": words}, `clipped` the share of the beats whose
+    sound clipped, or None (0.9.9; before, the peak level, which nothing said: it reads full
+    scale whether one beat clipped or every one). Nothing is sent; each take is recorded into a
+    folder of its own under the data folder and deleted after."""
     root = config.data_dir() / "listen" / uuid.uuid4().hex[:12]
     heard = {}
 
@@ -1781,10 +1806,9 @@ def _listen(cmd: list, devices: list) -> dict:
             heard[device] = {"error": str(exc)}
             return
         check = document.get("check") if isinstance(document.get("check"), dict) else {}
-        clipping = check.get("clipping") if isinstance(check.get("clipping"), dict) else {}
         heard[device] = {"heard": check.get("watch_heard") is True, "bph": reading.number(check.get("bph")),
                          "amplitude": reading.number(check.get("amplitude_deg")),
-                         "peak_dbfs": reading.number(clipping.get("peak_dbfs"))}
+                         "clipped": reading.clipped_share_of_take(document)}
 
     threads = [threading.Thread(target=one, args=(index, device), daemon=True)
                for index, device in enumerate(dict.fromkeys(devices))]
@@ -1804,14 +1828,21 @@ def _heard_words(result) -> str:
         return "not heard from"
     if result.get("error"):
         return "could not listen (Timegrapher stopped with an error)"
-    if not result.get("heard"):
-        return "no watch"
-    words = "a watch"
-    if result.get("bph"):
-        words += f", {int(result['bph']):,} bph"
-    if result.get("amplitude") is not None:
-        words += f", {result['amplitude']:.0f} degrees"
-    return words
+    words = "a watch" if result.get("heard") else "no watch"
+    if result.get("heard"):
+        if result.get("bph"):
+            words += f", {int(result['bph']):,} bph"
+        if result.get("amplitude") is not None:
+            words += f", {result['amplitude']:.0f} degrees"
+    clipped = reading.clipped_words(result.get("clipped"))
+    return words + (f", {clipped}" if clipped else "")
+
+
+def _say_where_to_look(heard: dict) -> None:
+    """After the microphones listened to are listed: where to look, once, when most beats
+    clipped on any of them (0.9.9)."""
+    if any(reading.mostly_clipped(result.get("clipped")) for result in heard.values()):
+        say(WHERE_TO_LOOK)
 
 
 def _pick_microphone(cmd: list, found: list, taken: set, stand: str) -> str:
@@ -1840,6 +1871,7 @@ def _pick_microphone(cmd: list, found: list, taken: set, stand: str) -> str:
         for number, mic in enumerate(choices, start=1):
             mark = " (default)" if mic.get("is_default") else ""
             say(f"  {number}. {mic.get('name')}{mark}: {_heard_words(heard.get(str(mic.get('id'))))}")
+        _say_where_to_look(heard)
         if not any(result.get("heard") for result in heard.values()):
             say(f"None of them heard a watch: check that the watch is ticking and sits still on "
                 f"{stand}'s microphone.")
@@ -1934,6 +1966,7 @@ def cmd_stations(args) -> int:
         for station, device in said:
             mic = _mic_name(found, device) if found else (device or "the default input")
             say(f"  {station['name']} ({station['position']}, {mic}): {_heard_words(heard.get(device))}")
+        _say_where_to_look(heard)
         trouble = microphone_trouble(cmd, stations)
         if trouble:
             raise Stop(trouble, EXIT_USAGE)

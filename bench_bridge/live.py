@@ -22,6 +22,9 @@ What is sent is numbers only, and bounded:
     bph_measured       the beat rate heard, as Timegrapher 1.2 gives it (0.9.6, below)
     bph_heard          the beat rate the watch is heard at, where Timegrapher says it
                        is not the rate the bench listens at (0.9.6, below)
+    clipped_fraction   the share of the beats whose sound clipped, only where Timegrapher
+                       raises its caveat `clipped` (0.9.9: reading.clipped_share), whether
+                       or not a watch is heard
     period_ms          the beat's period at the beat rate being listened for
     strip              the last 30 seconds of beats, each [time_s, lead_ms, side]:
                        lead_ms is how early the beat came against a clock at the
@@ -64,7 +67,7 @@ take, and that is the one that carries the clock correction.
 import json
 from pathlib import Path
 
-from .reading import _beat_error, number
+from .reading import _beat_error, clipped_share, number
 
 MAX_BEATS = 400            # 30 seconds at 36,000 bph is 300
 _DECIMALS = 3
@@ -142,6 +145,9 @@ def from_timegrapher(document) -> dict | None:
     heard_at = heard_rate(reading)
     if heard_at is not None:
         out["bph_heard"] = heard_at
+    clipped = clipped_share(reading.get("caveats"))
+    if clipped is not None:
+        out["clipped_fraction"] = clipped
     period = number(strip.get("period_s"))
     if period is not None and period > 0:
         out["period_ms"] = round(period * 1000.0, _DECIMALS)

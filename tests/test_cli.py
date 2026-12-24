@@ -138,6 +138,27 @@ class TestRead(CliCase):
             ("POST", "/api/v1/bench/readings")])
         self.assertNotIn(support.TOKEN, text + self.bench.log_text())
 
+    def test_a_reading_whose_sound_clipped_says_so_and_is_posted_all_the_same(self):
+        # 0.9.9: the share, as Timegrapher gives it, in the line and with the reading; where
+        # to look only when most of the beats clipped. The figures go as they were read.
+        import os
+        from bench_bridge import cli
+        for share, words, advice in (("1.0", "100%", 1), ("0.25", "25%", 0)):
+            with self.subTest(share=share):
+                os.environ["FAKE_TG_CLIPPED"] = share
+                code, text = self.bench.run("read", "3001", "1")
+                self.assertEqual(code, 0, text)
+                self.assertIn(f"lift angle default, sound clipped on {words} of beats\n", text)
+                self.assertEqual(text.count(cli.WHERE_TO_LOOK), advice)
+                self.assertIn("Stored.", text)
+                reading = self.posted()[-1]
+                self.assertEqual((reading["clipped_fraction"], reading["amplitude_deg"]), (float(share), 271.3))
+                self.assertIn("clipped", reading["caveats"])
+        os.environ.pop("FAKE_TG_CLIPPED")
+        code, text = self.bench.run("read", "3001", "1")             # a clean one: what 0.9.8 sent
+        self.assertNotIn("clipped", text)
+        self.assertNotIn("clipped", json.dumps(self.posted()[-1]))
+
     def test_the_microphone_and_the_length_reach_the_recorder(self):
         settings = config.load_settings()
         settings.device = "mic-two"

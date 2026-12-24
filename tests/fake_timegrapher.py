@@ -53,6 +53,12 @@ FAKE_TG_BPH (0.9.0, default 28800) is the beat rate a take that hears the watch
 reports in its `check`, as Auto finds it. A Power Reserve run given `--bph N` holds
 N: its live reading, its settings and its check say N, as Timegrapher's do.
 
+FAKE_TG_CLIPPED (0.9.9, default 0) is the share of a take's beats whose sound clipped: its
+check's `clipping`, its reading's and its live reading's `clipped_fraction`, and over 1% the
+caveat `clipped` with it as `fraction`, a watch heard or not, as every version of Timegrapher
+gives them. FAKE_TG_PR_CLIPPED is the same for a Power Reserve run's recorder, whose first
+hour has the caveat and whose second (its last seconds) never does; unset, FAKE_TG_CLIPPED.
+
 FAKE_TG_VERSION (default 1.0.1) is the version it says it is. From 1.1.0 its
 `record --help` lists `--stop-file FILE`, and a Power Reserve run given one ends
 "by hand" with its hours once that file exists, as Timegrapher 1.1.0's does
@@ -97,6 +103,8 @@ SOFTWARE = {"name": "timegrapher", "version": VERSION, "git_hash": "fake000", "g
             "build_date": "2026-11-01", "os": "test", "arch": "test"}
 WITSCHI = {"DU": "CH", "DD": "CB", "CU": "3H", "CD": "9H", "CL": "6H", "CR": "12H"}
 HEARD_BPH = int(os.environ.get("FAKE_TG_HEARD_BPH", "21600"))
+CLIPPED = float(os.environ.get("FAKE_TG_CLIPPED", "0"))
+PR_CLIPPED = float(os.environ.get("FAKE_TG_PR_CLIPPED", CLIPPED))
 
 
 def _option(args, name, default=None):
@@ -122,6 +130,18 @@ def _gap(scenario: str, t: float):
     return None
 
 
+def _clipped(share: float) -> list:
+    """The caveat Timegrapher raises over 1% of the beats, or none."""
+    return [{"code": "clipped", "fraction": share}] if share > 0.01 else []
+
+
+def _clipping(share: float, beats: int, peak_dbfs: float) -> dict:
+    """A whole take's `clipping`, as the recorder's own check gives it: no caveat beside it."""
+    count = int(round(share * beats))
+    return {"samples": 3 * count, "beats": count, "beat_fraction": share,
+            "peak_dbfs": -0.0003 if count else peak_dbfs}
+
+
 def _measured(bph, rate):
     """1.2's beat rate heard beside a rate (`bph_measured`, #2223), left out with none."""
     if not SHAPES_1_2 or bph is None or rate is None:
@@ -130,7 +150,7 @@ def _measured(bph, rate):
 
 
 def _live_document(position: str, seconds: int, recorded: float, done: bool, scenario: str,
-                   bph: int = 28800, bph_set=None) -> dict:
+                   bph: int = 28800, bph_set=None, clipped: float = 0.0) -> dict:
     """A live document as the published contract describes it: the running reading
     (an average over the last 10 s), the strip's beats for the last 30 s as
     [time_s, lead_ms, side], and the trend. Made-up figures: a watch losing about
@@ -154,6 +174,7 @@ def _live_document(position: str, seconds: int, recorded: float, done: bool, sce
                    {"code": "set_rate_disagrees", "heard": HEARD_BPH}]
     else:
         caveats = [{"code": "lift_unknown"}, {"code": "clock_unknown"}]
+    caveats += _clipped(clipped if count else 0.0)
     reading = {
         "watch_heard": not no_beat and gap in (None, "waiting"),
         "rate_s_per_day": -6.95 if enough else None,
@@ -163,7 +184,8 @@ def _live_document(position: str, seconds: int, recorded: float, done: bool, sce
         "beat_error_unlock_error_ms": 0.0056 if enough else None,
         "rate_error_s_per_day": None, "bph": bph, "bph_set": bph_set, "beats_used": min(count, 80),
         "span_s": min(recorded, 10.0), "jitter_us": 8.9, "timing_scatter_fraction": 0.00007,
-        "snr": 17.9, "clipped_beats": 0, "clipped_fraction": 0.0, "time_s": recorded, "whole": True,
+        "snr": 17.9, "clipped_beats": int(round(clipped * min(count, 80))),
+        "clipped_fraction": clipped if count else None, "time_s": recorded, "whole": True,
         "caveats": caveats,
     }
     if CAN_STOP:
@@ -214,7 +236,8 @@ def _measurement(scenario: str, seconds: float, corrected: bool, lift_given: boo
         "amplitude_deg": 271.3, "amplitude_even_deg": 272.0, "amplitude_odd_deg": 270.6,
         "beat_error_ms": 0.28, "beat_error_unlock_ms": -0.31, "beat_error_source": "unlock",
         "start_s": 20.0, "end_s": float(seconds), "jitter_us": 35.0,
-        "beats": 480, "clean_fraction": 0.99, "clipped_beats": 0, "clipped_fraction": 0.0,
+        "beats": 480, "clean_fraction": 0.99, "clipped_beats": int(round(CLIPPED * 480)),
+        "clipped_fraction": CLIPPED,
         "unlock_coverage": 0.97, "amplitude_windows": 30,
         "calibrated": corrected,
         "confidence": {"rate": {"se": 0.8}, "amplitude": {"se": 3.1}, "beat_error": {"se": 0.05}},
@@ -244,6 +267,7 @@ def _measurement(scenario: str, seconds: float, corrected: bool, lift_given: boo
             caveats=[{"code": "no_watch", "reason": "scatter"}])
     elif scenario == "nan":
         measurement["rate_s_per_day"] = float("nan")
+    measurement["caveats"] += _clipped(CLIPPED)          # raised where no watch is heard too
     return measurement
 
 
@@ -298,6 +322,7 @@ def _hours(scenario: str, recorded: float, bph: int) -> list:
             hours.append({"hour": 2, "span_s": 3600.0, "rate_s_per_day": None, "amplitude_deg": None,
                           "beat_error_ms": None, "beat_error_source": None, "read_s": 0.0,
                           "caveats": [{"code": "no_watch", "reason": "scatter"}]})
+    hours[0]["caveats"] += _clipped(PR_CLIPPED)
     if SHAPES_1_2:
         for hour in hours:
             hour["bph"] = bph
@@ -346,12 +371,14 @@ def _power_reserve(folder: Path, args, scenario: str) -> int:
             stopped = True
             break
         if live_path and recorded - last >= 10.0:
-            _write_live(live_path, _live_document(position, 288000, recorded, False, shown, bph, held))
+            _write_live(live_path, _live_document(position, 288000, recorded, False, shown, bph, held,
+                                                  PR_CLIPPED))
             last = recorded
         time.sleep(0.05)
     recorded = round((time.monotonic() - started) * 100.0 if stopped else length * 100.0, 1)
     if live_path:
-        _write_live(live_path, _live_document(position, 288000, recorded, True, shown, bph, held))
+        _write_live(live_path, _live_document(position, 288000, recorded, True, shown, bph, held,
+                                              PR_CLIPPED))
     if scenario == "pr_none":
         return 0
     take = folder / f"2026-11-13T15-00-00_{position}"
@@ -373,6 +400,7 @@ def _power_reserve(folder: Path, args, scenario: str) -> int:
     check = {"watch_heard": True, "bph": bph}
     if SHAPES_1_2:
         check = _check(heard, bph, held, recorded)
+    check["clipping"] = _clipping(PR_CLIPPED, int(recorded * bph / 3600), -6.0)      # the whole run's
     document = {"schema": RECORD_SCHEMA, "software": SOFTWARE,
                 "input": {"files": [], "settings": {"bph": held, "calibre": None,
                                                     "device": _option(args, "--device"),
@@ -492,12 +520,13 @@ def main(argv) -> int:
                 recorded = min(float(seconds), (time.monotonic() - started) * 10.0)
                 if live_path and recorded - last >= 1.0:
                     _write_live(live_path, _live_document(position, seconds, recorded, False, scenario,
-                                                          int(os.environ.get("FAKE_TG_BPH", "28800")), held))
+                                                          int(os.environ.get("FAKE_TG_BPH", "28800")), held,
+                                                          CLIPPED))
                     last = recorded
                 time.sleep(0.05)
         if live_path:
             _write_live(live_path, _live_document(position, seconds, float(seconds), True, scenario,
-                                                  int(os.environ.get("FAKE_TG_BPH", "28800")), held))
+                                                  int(os.environ.get("FAKE_TG_BPH", "28800")), held, CLIPPED))
         take = folder / f"2026-11-13T15-00-00_{position}"
         take.mkdir(parents=True, exist_ok=True)
         (take / "session.toml").write_text('clock = "clock.csv"\n', encoding="utf-8")
@@ -516,7 +545,7 @@ def main(argv) -> int:
         check = _check(heard, found, held, seconds)
         check.update(rate_s_per_day=5.9 if heard else None, amplitude_deg=271.3 if heard else None,
                      beat_error_ms=-0.31 if heard else None,
-                     clipping={"samples": 0, "peak_dbfs": -6.0 if heard else -48.0})
+                     clipping=_clipping(CLIPPED, int(seconds * found / 3600), -6.0 if heard else -48.0))
         check.update(_measured(found if heard else None, check["rate_s_per_day"]))
         _print({"schema": RECORD_SCHEMA, "software": SOFTWARE, "take": str(take),
                 "library_watch": None, "session_file": str(folder / "session.toml"),

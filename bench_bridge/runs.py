@@ -70,6 +70,12 @@ keeps are left out (null) before it is posted, rather than have the whole result
 refused, which lost the test's hours; one refused all the same fails as
 `result_refused`.
 
+Since 0.9.9 a run says how much of its sound clipped (reading.py says what counts): its first
+read's share, kept in its state file, goes with every summary and with the result; each
+summary carries the latest reading's; and the result carries the whole run's, from the
+recorder's own check, and each hour's where that hour has one. The run records whatever the
+share: the bench is warned, and the amplitude and the beat error are read knowing it.
+
 Because the recorder is its own process and its output goes to files, a run
 survives the bridge being stopped and started again: on start the bridge reads
 the state files and carries on. While a recorder runs it asks Windows not to sleep
@@ -116,7 +122,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config, live, timegrapher, trend
-from .reading import _dig, number, software_text
+from .reading import _dig, clipped_share, clipped_share_of_take, number, software_text
 
 log = logging.getLogger("bench_bridge")       # the bridge's one log (cli.py sets it up)
 
@@ -188,6 +194,8 @@ class Run:
     phase: str = RECORDING        # first_read while the first read listens (pid is its), then recording
     bph: int | None = None        # the beat rate the first read found, which the recorder holds
     audio_file: str = ""          # `run --file`: the recording both are played from, in place of the microphone
+    # 0.9.9: the share of the first read's beats whose sound clipped, or None (reading.clipped_share_of_take).
+    first_clipped: float | None = None
     # 0.9.3: the server refused its result for good, so its folders hold the only copy of the
     # test: prune never deletes them, and `bench-bridge status` lists them for a person.
     result_refused: bool = False
@@ -651,6 +659,10 @@ def begin_recording(settings: config.Settings, cmd: list, run: Run) -> int:
             raise RunError(f"Timegrapher does not see {name}'s microphone on this computer, so "
                            "the first read heard nothing.", "microphone_missing") from None
         raise
+    run.first_clipped = clipped_share_of_take(document)       # 0.9.9: kept with the state below
+    if run.first_clipped is not None:
+        log.warning("run %s: its first read's sound clipped on %.0f%% of beats", run.id,
+                    100.0 * run.first_clipped)
     rate = first_rate(document)
     if station is None:
         raise RunError(f"This bench has no station {run.station!r} now.", "no_station")
@@ -805,7 +817,10 @@ def summary(run: Run, *, own_trend: bool = True) -> dict | None:
     While the first read listens (0.9.0) it is that read's latest reading, so the
     card shows the watch heard and its rate from the start; never `done` (the
     server takes that for the recorder's end, and the run would move to checking)
-    and with no trend: the run's own trend starts with the recording."""
+    and with no trend: the run's own trend starts with the recording.
+
+    Since 0.9.9 every summary of the recording also says the share of the first read's beats
+    that clipped, where any worth noting did, beside the latest reading's own."""
     if run.first_reading:
         out = live.summary_from_timegrapher(live.read_document(run.bridge_dir / FIRST_LIVE_FILE))
         if out is not None:
@@ -815,6 +830,8 @@ def summary(run: Run, *, own_trend: bool = True) -> dict | None:
     out = live.summary_from_timegrapher(document)
     if out is None:
         return None
+    if run.first_clipped is not None:
+        out["first_read_clipped_fraction"] = run.first_clipped
     with _trend_lock:
         try:
             state = _folded(run, document)
@@ -1009,6 +1026,9 @@ def _hour(raw) -> dict | None:
     out["beat_error_source"] = source if source in ("unlock", "drop") else None
     out["read_s"] = _within(raw.get("read_s"), _HOUR_BOUNDS["read_s"])
     out["caveats"] = _caveat_codes(raw.get("caveats"))
+    clipped = clipped_share(raw.get("caveats"))      # 0.9.9: only where the hour has one
+    if clipped is not None:
+        out["clipped_fraction"] = clipped
     return out
 
 
@@ -1094,6 +1114,12 @@ def result(run: Run) -> dict:
         "software": software_text(document),
         "bph": int(round(bph)) if bph is not None and 3600 <= bph <= 144000 else None,
     }
+    # 0.9.9: the share of the beats that clipped over the whole run (the recorder's own check
+    # covers the whole take) and in the first read, each only where there is one to say.
+    for name, share in (("clipped_fraction", clipped_share_of_take(document)),
+                        ("first_read_clipped_fraction", run.first_clipped)):
+        if share is not None:
+            posted[name] = share
     left_out = _left_out(reserve, document, posted)
     if left_out and run.id not in _left_out_said:
         _left_out_said.add(run.id)

@@ -35,6 +35,11 @@ Two rules, the same as the server's:
     error. Nothing is ever filled in.
   * only a finite number is a number. NaN, an infinity, a string or a bool is
     treated as absent.
+
+Sound that clipped (0.9.9) is here too, for every document the bridge reads: a tick louder
+than the microphone's input can take has its top cut flat, which moves the drop, so the
+amplitude and the beat error move and the rate does not (Timegrapher's user guide, chapter
+3). Turning the level down afterwards repairs nothing already recorded.
 """
 
 import math
@@ -43,6 +48,17 @@ import math
 # common one. A common code is passed through.
 WITSCHI = {"CH": "DU", "CB": "DD", "3H": "CU", "9H": "CD", "6H": "CL", "12H": "CR"}
 COMMON = ("DU", "DD", "CU", "CD", "CL", "CR")
+
+# What counts as clipped is Timegrapher's rule and no other: its caveat `clipped`, which a
+# reading, a live reading and an hour of a run each carry where more than 1% of the beats
+# clipped, with the share as `fraction` (docs/reference/agent-interface.md, the same at v1.0.1,
+# v1.1.0 and v1.2.0). A take's own check gives its share with no caveat beside it
+# (`check.clipping`, over the whole take), so that 1% is asked of it here, and only here.
+CLIPPED_NOTED = 0.01
+# Past this share most of the beats clipped, and the bench is told to look at its microphone
+# (cli.WHERE_TO_LOOK). Half is Timegrapher's own line for a watch "far too loud" (`clipped_out`
+# in its live reading, at all three versions). At or under it the share is said and no more.
+MOSTLY_CLIPPED = 0.5
 
 
 class NoReading(Exception):
@@ -69,6 +85,39 @@ def _dig(mapping, *keys):
             return None
         mapping = mapping.get(key)
     return mapping
+
+
+def _share(value):
+    """A share of the beats, as Timegrapher gave it: over 0 and at most 1, else None."""
+    share = number(value)
+    return share if share is not None and 0.0 < share <= 1.0 else None
+
+
+def clipped_share(caveats):
+    """The share of the beats whose sound clipped (0.9.9), from Timegrapher's caveat `clipped`
+    among the `caveats` of a reading, a live reading or an hour of a run; None where it raises
+    none. It is raised whether or not a watch is heard."""
+    for caveat in caveats if isinstance(caveats, list) else []:
+        if isinstance(caveat, dict) and caveat.get("code") == "clipped":
+            return _share(caveat.get("fraction"))
+    return None
+
+
+def clipped_share_of_take(document):
+    """The same of a whole take (a test's first read, a listen, a finished run), from the
+    recorder's own check of it, by Timegrapher's own rule (CLIPPED_NOTED)."""
+    share = _share(_dig(document, "check", "clipping", "beat_fraction"))
+    return share if share is not None and share > CLIPPED_NOTED else None
+
+
+def mostly_clipped(share) -> bool:
+    """Whether most of the beats clipped (MOSTLY_CLIPPED), so the bench is told where to look."""
+    return share is not None and share > MOSTLY_CLIPPED
+
+
+def clipped_words(share) -> str:
+    """"sound clipped on 67% of beats", rounded as Timegrapher rounds it; "" with no share."""
+    return "" if share is None else f"sound clipped on {share:.0%} of beats"
 
 
 def _beat_error(measurement: dict):
@@ -140,6 +189,7 @@ def from_timegrapher(record_doc: dict, session_doc: dict, *, work_order_id: str,
         "bph": number(first.get("bph")),
         "lift_deg": number(session_doc.get("lift_deg")),
         "clock_ppm": number(measurement.get("clock_ppm")),
+        "clipped_fraction": clipped_share(measurement.get("caveats")),       # 0.9.9
     }
     if heard:
         beat_error, source = _beat_error(measurement)
@@ -174,8 +224,9 @@ def from_timegrapher(record_doc: dict, session_doc: dict, *, work_order_id: str,
 def summary(reading: dict) -> str:
     """One plain line for the console (ASCII only: a Windows console may not
     show a plus-or-minus or a degree sign)."""
+    clipped = clipped_words(reading.get("clipped_fraction"))
     if not reading.get("watch_heard", True):
-        return "no regular beat heard"
+        return "no regular beat heard" + (f", {clipped}" if clipped else "")
     parts = []
 
     def pm(key):
@@ -192,4 +243,6 @@ def summary(reading: dict) -> str:
         parts.append("lift angle default")
     if reading.get("rate_corrected") is False:
         parts.append("rate not corrected for the microphone's clock")
+    if clipped:
+        parts.append(clipped)
     return ", ".join(parts) if parts else "no figures"

@@ -53,6 +53,7 @@ class TestAFullReading(unittest.TestCase):
             "clock_ppm": -19.3, "rate_s_per_day": 4.2, "rate_se": 0.8,
             "amplitude_deg": 271.3, "amplitude_se": 3.1,
             "beat_error_ms": -0.31, "beat_error_se": 0.05, "beat_error_source": "unlock",
+            "clipped_fraction": 0.02,
             "rate_corrected": True, "clock_source": "a stored correction for this input",
             "software": "timegrapher 1.0.1 (abc1234)",
         })
@@ -199,8 +200,68 @@ class TestTheConsoleLine(unittest.TestCase):
     def test_it_is_plain_ascii_and_shows_the_size_of_the_beat_error(self):
         line = reading.summary(translate(report()))
         self.assertEqual(line, "+4.2 s/d +/-0.8, 271 deg +/-3.1, beat error 0.3 ms +/-0.1, "
-                               "lift angle default")
+                               "lift angle default, sound clipped on 2% of beats")
         self.assertTrue(line.isascii())
+
+
+class TestSoundThatClipped(unittest.TestCase):
+    """0.9.9: a tick louder than the microphone's input can take has its top cut flat, which
+    moves the amplitude and the beat error. The share of the beats is Timegrapher's own, and
+    so is what counts: its caveat `clipped`, over 1% of the beats."""
+
+    def test_the_share_is_the_caveats_and_goes_as_timegrapher_gave_it(self):
+        share = 0.6666666666666666
+        out = translate(report(clipped_beats=320, clipped_fraction=share,
+                               caveats=[{"code": "lift_unknown"}, {"code": "clipped", "fraction": share}]))
+        self.assertEqual(out["clipped_fraction"], share)
+        self.assertEqual(out["caveats"], ["lift_unknown", "clipped"])     # the code goes as before
+        self.assertTrue(reading.summary(out).endswith(", sound clipped on 67% of beats"))
+
+    def test_with_no_caveat_nothing_is_sent_or_said(self):
+        # Under Timegrapher's line there is no caveat, whatever share its own field gives.
+        for fraction in (0.0, 0.004, None):
+            out = translate(report(clipped_fraction=fraction, caveats=[{"code": "lift_unknown"}]))
+            self.assertNotIn("clipped_fraction", out)
+            self.assertNotIn("clipped", reading.summary(out))
+
+    def test_it_is_said_where_no_regular_beat_is_heard_too(self):
+        # Sound past what the input can take may be why no beat was found.
+        out = translate(report(watch_heard=False, caveats=[{"code": "no_watch", "reason": "scatter"},
+                                                           {"code": "clipped", "fraction": 1.0}]))
+        self.assertEqual((out["watch_heard"], out["clipped_fraction"]), (False, 1.0))
+        self.assertNotIn("amplitude_deg", out)
+        self.assertEqual(reading.summary(out), "no regular beat heard, sound clipped on 100% of beats")
+
+    def test_a_share_that_is_not_one_is_left_out_and_the_caveat_stays(self):
+        for junk in (None, "0.5", True, float("nan"), float("inf"), 0.0, -0.1, 1.01, [0.5]):
+            with self.subTest(fraction=junk):
+                out = translate(report(caveats=[{"code": "clipped", "fraction": junk}]))
+                self.assertNotIn("clipped_fraction", out)
+                self.assertEqual(out["caveats"], ["clipped"])
+        for caveats in (None, "clipped", [], ["clipped"], [{"code": "clipped"}], [{"fraction": 0.5}]):
+            with self.subTest(caveats=caveats):
+                self.assertIsNone(reading.clipped_share(caveats))
+
+    def test_a_takes_own_check_is_held_to_timegraphers_one_percent(self):
+        # `record`'s check covers the whole take and has no caveat beside its share, so the
+        # bridge asks Timegrapher's own rule of it: more than 1% of the beats.
+        def take(share):
+            return {"check": {"watch_heard": True, "clipping": {"samples": 9, "beats": 3, "beat_fraction": share,
+                                                                "peak_dbfs": -0.0003}}}
+
+        self.assertEqual(reading.clipped_share_of_take(take(0.667)), 0.667)
+        self.assertEqual(reading.clipped_share_of_take(take(1.0)), 1.0)
+        self.assertEqual(reading.clipped_share_of_take(take(0.0101)), 0.0101)
+        for none in (0.01, 0.0028, 0.0, None, "0.5", float("nan"), 1.2):
+            with self.subTest(share=none):
+                self.assertIsNone(reading.clipped_share_of_take(take(none)))
+        for document in ({}, None, {"check": None}, {"check": {"clipping": None}}, {"check": {"clipping": {}}}):
+            with self.subTest(document=document):
+                self.assertIsNone(reading.clipped_share_of_take(document))
+
+    def test_most_beats_is_more_than_half_of_them(self):
+        self.assertEqual([reading.mostly_clipped(share) for share in (None, 0.02, 0.5, 0.51, 1.0)],
+                         [False, False, False, True, True])
 
 
 if __name__ == "__main__":

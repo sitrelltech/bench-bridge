@@ -29,6 +29,9 @@ readings.
 - **Power Reserve Tests.** Started in the back office, a test records until the watch stops,
   up to 80 hours, and the bridge posts how long the watch ran and a table of each hour. With
   Timegrapher 1.1.0 or later a test can be stopped early and keeps the hours so far.
+- **Sound that clips.** Where a watch was too loud for its microphone the bridge says so, at
+  the bench and with the figures it sends: an amplitude read from cut-off ticks is off (see
+  "Sound that clips").
 
 Update the bridge BEFORE Timegrapher: it is written to read the Timegrapher it knows and the
 one after it.
@@ -158,7 +161,8 @@ stand, dial up, before asking, and keep the bench quiet while it listens.
 - **The live view:** while it listens, the bridge has Timegrapher keep its live file in the
   take's folder and sends what it holds with each "still listening" call, about once a
   second: the beats of the last 30 seconds (when each came, and how early or late against a
-  clock at the beat rate) and the running rate, amplitude and beat error. Numbers only. They
+  clock at the beat rate) and the running rate, amplitude and beat error, with the share of
+  the beats whose sound clipped where Timegrapher notes one. Numbers only. They
   are a view on the microphone's own clock; the reading that is stored still comes from
   Timegrapher's report after the take. Sound never leaves this computer. A running figure
   outside what the server keeps (an amplitude past 400 degrees, read with too high a lift
@@ -204,11 +208,12 @@ hours pass.
   lock another rate and end the test "stopped" while the watch still ran (Timegrapher issue
   #2496). A rate held wrong would spoil the whole run, so a first read that heard no regular
   beat, or heard only 72,000 bph (what a timing microphone's own 1 kHz line reads as with no
-  watch on the stand, Timegrapher #2112), records nothing: the test fails as `no_rate`. While
-  the first read listens its latest figures are sent. The run time counts from the recorder's
-  first beat, about a minute after the start. Keep the bench quiet in those first 45 seconds:
-  with Open Timegrapher 1.2 a test held at a rate the watch does not beat at shows no figures
-  at all, and is started again (see "Moving to Open Timegrapher 1.2").
+  watch on the stand, Timegrapher #2112), records nothing: the test fails as `no_rate`. One
+  whose sound clipped says so in the bridge's window (see "Sound that clips"), and the test
+  records all the same. While the first read listens its latest figures are sent. The run time
+  counts from the recorder's first beat, about a minute after the start. Keep the bench quiet
+  in those first 45 seconds: with Open Timegrapher 1.2 a test held at a rate the watch does not
+  beat at shows no figures at all, and is started again (see "Moving to Open Timegrapher 1.2").
 - **A station** is one stand and its microphone. `setup` names the stand on the bench's
   microphone ("Stand 1" by default) and the position it holds the watch in. The bridge reports
   its stations to the server when it starts; which microphone a station is never leaves this
@@ -334,6 +339,30 @@ meanwhile; one whose first read has ended starts recording only once each stand 
 microphone and the bridge is started again, since a stand on "the default input" could record
 another stand's watch. Start the bridge again after a change, so the server sees it.
 
+## Sound that clips
+
+A tick louder than the microphone's input can take has its top cut flat. That moves the drop,
+so the amplitude and the beat error move and the rate does not, and turning the level down
+afterwards repairs nothing already recorded (Timegrapher's user guide, chapter 3). Some USB
+microphones have an automatic gain that is on again each time they get power, and it can turn a
+watch up that far.
+
+Since 0.9.9 the bridge says it, as "sound clipped on 67% of beats":
+
+- after a reading, in its own line;
+- beside what each microphone hears, when `stations` listens;
+- after a Power Reserve Test's first 45 seconds, while starting it again costs a minute and not
+  a day.
+
+What counts is Timegrapher's own rule, its `clipped` condition: more than 1% of the beats. The
+share is Timegrapher's too, and it is sent with the figures it belongs to (see "What it
+sends"). When more than half the beats clipped the window also says where to look: the
+microphone's level, and its automatic gain, which is the AGC box in the input's Properties in
+Windows' Sound control panel where the microphone has one.
+
+It is a warning and no more: the check or the test goes on and is posted as it was read, and
+the bridge changes no sound setting. `stations check` after a change shows whether it helped.
+
 ## Take a reading by hand
 
 Put the watch on the stand, dial up, and name its work order:
@@ -399,13 +428,13 @@ Nine calls, all started by the bridge, all with `Authorization: Bearer <token>`:
 |---|---|
 | `GET /api/v1/bench/hello` | Is the token accepted, and which bench and shop is this; and, asked again after the server could not be reached, which Power Reserve Tests the server has open on this bench, so one this computer has no record of is failed |
 | `GET /api/v1/bench/orders/{number}/watches` | The watches on one open order: number, brand, model, movement, and the lift angle the server holds for the watch (or none) |
-| `POST /api/v1/bench/readings` | One reading: rate, amplitude and beat error with each plus-or-minus Timegrapher gave, the position, the length, the beat rate, the lift angle and whether it was the default, whether the rate was corrected for the microphone's clock, Timegrapher's conditions and its version |
+| `POST /api/v1/bench/readings` | One reading: rate, amplitude and beat error with each plus-or-minus Timegrapher gave, the position, the length, the beat rate, the lift angle and whether it was the default, whether the rate was corrected for the microphone's clock, Timegrapher's conditions, the share of the beats whose sound clipped where it noted one (`clipped_fraction`, 0.9.9), and its version |
 | `POST /api/v1/bench/requests/claim` | `run` only, every couple of seconds: is there a reading to take? It says this bench's position and length; the answer is nothing, or one request, with the lift angle to use (or none). Only a position, a number of seconds and a lift angle inside Timegrapher's range ever reach its command line; anything else is refused as a bad request |
-| `POST /api/v1/bench/requests/{id}/progress` | `run` only, about once a second while Timegrapher listens: still listening, with the live view (up to 400 beats of three numbers each, and up to eleven running figures, among them the beat rate heard as Timegrapher gives it: `bph_measured`, which it works out from the rate, and `bph_heard`, the rate it names where it is not the one listened at; only to a server that says it takes it). The answer says when staff cancelled |
+| `POST /api/v1/bench/requests/{id}/progress` | `run` only, about once a second while Timegrapher listens: still listening, with the live view (up to 400 beats of three numbers each, and up to twelve running figures, among them the beat rate heard as Timegrapher gives it: `bph_measured`, which it works out from the rate, and `bph_heard`, the rate it names where it is not the one listened at; and `clipped_fraction`, the share of the beats whose sound clipped, where it notes one; only to a server that says it takes it). The answer says when staff cancelled |
 | `POST /api/v1/bench/requests/{id}/fail` | `run` only: the reading could not be taken, or a Power Reserve run could not start or ended with no result, with one short code from a fixed list (never Timegrapher's own words) |
 | `POST /api/v1/bench/stations` | `run` only, when it starts, to a server that takes Power Reserve Tests: this bench's stations, each a key, a name and a position, and that it can run several recorders at once; sent again every minute while the server could not take them. Every claim then says it runs tests |
-| `POST /api/v1/bench/runs/{id}/summary` | `run` only, at the server's pace (`summary_every_s` in the hello) while a recorder runs: the latest reading (with the beat rate heard, `bph_measured` and `bph_heard`, as on the live view: `bph_heard` says the rate held is not the watch's) and the trend: to a server that draws it, the run's own, the last 65 minutes (up to 260 points of four numbers, one a quarter minute) and the whole run (up to 330, one a quarter hour) with the seconds a point of each stands for; to any other, Timegrapher's own list (up to 300 points); and whether the run can be stopped early. The answer says when staff abandoned the run, or stopped it by hand |
-| `POST /api/v1/bench/runs/{id}/result` | `run`, when a recorder ends: Timegrapher's power-reserve document, with the lift angle it used, its version and the beat rate; and `resend`, for a result the server refused. Safe to send again |
+| `POST /api/v1/bench/runs/{id}/summary` | `run` only, at the server's pace (`summary_every_s` in the hello) while a recorder runs: the latest reading (with the beat rate heard, `bph_measured` and `bph_heard`, as on the live view: `bph_heard` says the rate held is not the watch's; and `clipped_fraction`, likewise), the share of the first read's beats that clipped where any worth noting did (`first_read_clipped_fraction`, 0.9.9), and the trend: to a server that draws it, the run's own, the last 65 minutes (up to 260 points of four numbers, one a quarter minute) and the whole run (up to 330, one a quarter hour) with the seconds a point of each stands for; to any other, Timegrapher's own list (up to 300 points); and whether the run can be stopped early. The answer says when staff abandoned the run, or stopped it by hand |
+| `POST /api/v1/bench/runs/{id}/result` | `run`, when a recorder ends: Timegrapher's power-reserve document, with the lift angle it used, its version and the beat rate, and since 0.9.9 the share of the beats whose sound clipped, in the first read (`first_read_clipped_fraction`), over the whole run (`clipped_fraction`) and in each hour (its own `clipped_fraction`), each only where there is one; and `resend`, for a result the server refused. Safe to send again |
 
 Before each session it also reads the server's public `GET /api/health`, without the token,
 and refuses a server that is not the copy this bench was set up for. A figure Timegrapher did
@@ -431,7 +460,9 @@ of a real take as it grows; another plays a 40 second recording back as a Power 
 reads its result; with Timegrapher 1.1.0 or later another stops a played-back run through its
 stop file and reads its by-hand result; one reads an empty stand (quiet hiss the test writes),
 which no first read may take a rate from; one plays a 21,600 bph recording held at 28,800,
-which from 1.2.0 reads no rate and names the rate heard; and one asks for a take on a microphone
+which from 1.2.0 reads no rate and names the rate heard; two read a recording made far too loud
+for its input, one as a check and one played back as a Power Reserve run, whose clipped share
+must reach the reading, the live view, the hour and the result; and one asks for a take on a microphone
 that is not there, which must say it is missing (it opens no microphone). `tests/test_run.py` holds `run`,
 `tests/test_live.py` the live view, `tests/test_power_reserve.py` the Power Reserve Tests and
 `tests/test_stand_in.py` the stand-in's own promises to the other tests.

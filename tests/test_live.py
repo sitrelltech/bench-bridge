@@ -123,6 +123,23 @@ class TestTheTranslation(unittest.TestCase):
         self.assertEqual((view["rate_s_per_day"], view["amplitude_deg"], view["beat_error_ms"],
                           view["beat_error_source"], view["bph"]), (-9999.0, 400.0, 100.0, "unlock", 3600))
 
+    def test_the_share_that_clipped_goes_with_the_view_and_a_runs_summary(self):
+        # 0.9.9. Only where Timegrapher raises its caveat, as it gave it, a watch heard or
+        # not (sound past what the input can take may be why none is); else the view is the
+        # one sent before 0.9.9.
+        share = 0.7142857142857143
+        clipped = [{"code": "lift_unknown"}, {"code": "clipped", "fraction": share}]
+        reading = dict(document()["reading"], clipped_beats=30, clipped_fraction=share, caveats=clipped)
+        view = live.from_timegrapher(document(reading=reading))
+        self.assertEqual((view["clipped_fraction"], view["amplitude_deg"]), (share, 261.6))
+        self.assertNotIn("caveats", view)
+        self.assertEqual(live.summary_from_timegrapher(document(reading=reading))["clipped_fraction"], share)
+        deaf = live.from_timegrapher(document(reading=dict(reading, watch_heard=False)))
+        self.assertEqual((deaf["watch_heard"], deaf["clipped_fraction"]), (False, share))
+        self.assertNotIn("amplitude_deg", deaf)
+        clean = document(reading=dict(document()["reading"], clipped_beats=1, clipped_fraction=0.0024))
+        self.assertEqual(live.from_timegrapher(clean), live.from_timegrapher(document()))
+
     def test_the_strip_is_capped_at_the_newest_beats(self):
         beats = [[n * 0.1, 0.0, float(n % 2)] for n in range(1000)]
         view = live.from_timegrapher(document(strip={"period_s": 0.1, "beats": beats}))
@@ -390,6 +407,24 @@ class TestSendingItWhileListening(unittest.TestCase):
         self.assertEqual(states, {"read", "waiting", "none"})            # every kind was sent
         self.assertEqual(len(self.server.readings), 1)                     # and the reading posted
         self.assertEqual(self.server.failed, [])
+
+    def test_sound_that_clips_is_said_with_each_view_the_reading_and_at_the_bench(self):
+        # 0.9.9: while it listens, with the reading, and in the bench's own window, which past
+        # half the beats says where to look. The check is taken all the same.
+        import os
+        from bench_bridge import cli
+        os.environ["FAKE_TG_CLIPPED"] = "0.75"
+        self.bench.scenario("slow", slow_s=1.0)
+        code, text = self.run_once()
+        self.assertEqual(code, 0, text)
+        heard = [view for view in self.server.lives if view["beats_heard"]]
+        self.assertTrue(heard)
+        self.assertEqual({view["clipped_fraction"] for view in heard}, {0.75})
+        ((_key, posted),) = self.server.readings.items()
+        self.assertEqual((posted["clipped_fraction"], posted["watch_heard"]), (0.75, True))
+        self.assertIn("clipped", posted["caveats"])
+        self.assertEqual(self.server.failed, [])
+        self.assertIn(", sound clipped on 75% of beats\n         " + cli.WHERE_TO_LOOK, text)
 
     def test_a_read_by_hand_sends_no_live_view(self):
         code, text = self.bench.run("read", "3001", "1")

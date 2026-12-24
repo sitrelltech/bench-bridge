@@ -66,7 +66,10 @@ What these hold:
     `run` never sends one again by itself); and `run` watches the tests already
     recording here whatever became of its stations report, sends again stations the
     server could not take when it started (the tests come on once it does), and starts
-    no recorder after a first read while two stands share a microphone.
+    no recorder after a first read while two stands share a microphone;
+  * since 0.9.9, how much of a test's sound clipped is said at the bench after its first
+    read, with where to look when most of it did, and sent with its summaries and its
+    result; the test records whatever the share, and a clean one sends nothing new.
 """
 
 import json
@@ -469,11 +472,124 @@ class TestTheFirstRead(PowerReserveCase):
         runs.save(run)
         path = run.bridge_dir / runs.STATE_FILE
         raw = json.loads(path.read_text(encoding="utf-8"))
-        for key in ("phase", "bph", "audio_file"):
+        for key in ("phase", "bph", "audio_file", "first_clipped"):       # 0.9.9: nor the share
             del raw[key]
         path.write_text(json.dumps(raw), encoding="utf-8")
         (loaded,) = runs.load_all(settings)
         self.assertEqual((loaded.phase, loaded.bph, loaded.first_reading), (runs.RECORDING, None, False))
+        self.assertIsNone(loaded.first_clipped)
+
+
+class TestSoundThatClipped(PowerReserveCase):
+    """0.9.9: a watch too loud for the microphone's input, or an automatic gain that turns it
+    up, has the tops of its ticks cut flat, which moves the amplitude and the beat error of the
+    whole test. The first read shows it 45 seconds in, so the bench says so then; the test
+    records all the same (its rate and its run time stand), and the server is told the share."""
+
+    KEYS = {"clipped_fraction", "first_read_clipped_fraction"}
+
+    def summaries(self) -> list:
+        """The summaries of the recording that had a latest reading (not the first read's)."""
+        return [body["summary"] for rid, body in self.server.summaries
+                if rid == support.RUN_ID and body.get("summary")]
+
+    def one_test(self, name: str):
+        """One whole test under an id of its own: what the bench said, its state, its result."""
+        rid = f"44444444-4444-4444-8444-{int(float(name) * 1000):012d}"
+        self.server.queue.append(support.a_run(id=rid, reading_key=f"run-{rid.replace('-', '')}"))
+        code, text = self.run_until(lambda: rid in self.server.results)
+        self.assertIn(code, (0, 130), text)
+        self.assertIn(rid, self.server.results, text)
+        return text, self.states()[rid], self.server.results[rid]
+
+    def test_a_first_read_mostly_clipped_is_said_and_the_test_records_all_the_same(self):
+        # The recording itself is clean here (the gain turned down after the warning, say), so
+        # the first read's share is all there is to say, and it goes with every summary of the
+        # recording and with the result.
+        os.environ["FAKE_TG_CLIPPED"], os.environ["FAKE_TG_PR_CLIPPED"] = "0.667", "0"
+        os.environ["FAKE_TG_PR_S"] = "1.5"
+        self.server.queue.append(support.a_run(label="TST-3001_w1"))
+        with self.assertLogs("bench_bridge", level="WARNING") as said:
+            code, text = self.run_until(lambda: bool(self.server.results))
+        self.assertIn(code, (0, 130), text)
+        self.assertEqual((len(self.first_reads()), len(self.records()), self.server.failed), (1, 1, []))
+        self.assertIn("28,800 bph found in the first 45 seconds. Recording at that rate until the watch "
+                      "stops. The sound clipped on 67% of beats. " + cli.WHERE_TO_LOOK, text)
+        self.assertEqual(text.count(cli.WHERE_TO_LOOK), 1)
+        self.assertIn(f"run {support.RUN_ID}: its first read's sound clipped on 67% of beats",
+                      "\n".join(said.output))
+        state = self.states()[support.RUN_ID]
+        self.assertEqual((state.state, state.first_clipped), ("posted", 0.667))
+        recording = [summary for summary in self.summaries() if "first_read_clipped_fraction" in summary]
+        self.assertTrue(recording, self.server.summaries)
+        for summary in recording:
+            self.assertEqual(self.KEYS & set(summary), {"first_read_clipped_fraction"}, summary)
+            self.assertEqual(summary["first_read_clipped_fraction"], 0.667)
+        result = self.server.results[support.RUN_ID]
+        self.assertEqual(result["first_read_clipped_fraction"], 0.667)
+        self.assertNotIn("clipped_fraction", result)
+        self.assertFalse(any("clipped_fraction" in hour for hour in result["hours"]), result["hours"])
+
+    def test_a_test_that_clips_throughout_sends_the_latest_the_hours_and_the_whole_runs_share(self):
+        os.environ["FAKE_TG_CLIPPED"] = "1.0"
+        os.environ["FAKE_TG_PR_S"] = "1.5"
+        self.server.queue.append(support.a_run())
+        code, text = self.run_until(lambda: bool(self.server.results))
+        self.assertIn(code, (0, 130), text)
+        self.assertIn("The sound clipped on 100% of beats. " + cli.WHERE_TO_LOOK, text)
+        latest = [summary for summary in self.summaries() if summary.get("beats_heard")]
+        self.assertTrue(latest)
+        self.assertEqual({summary.get("clipped_fraction") for summary in latest}, {1.0})
+        result = self.server.results[support.RUN_ID]
+        self.assertEqual((result["clipped_fraction"], result["first_read_clipped_fraction"]), (1.0, 1.0))
+        first, second = result["hours"]
+        self.assertEqual((first["caveats"], first["clipped_fraction"]), (["clipped"], 1.0))
+        self.assertNotIn("clipped_fraction", second)                 # only where the hour has one
+        self.assertEqual((first["amplitude_deg"], result["ending"], self.server.failed), (261.5, "stopped", []))
+
+    def test_half_the_beats_or_fewer_is_said_without_where_to_look(self):
+        os.environ["FAKE_TG_PR_S"] = "0.3"
+        for share, words in (("0.5", "50%"), ("0.03", "3%")):
+            with self.subTest(share=share):
+                os.environ["FAKE_TG_CLIPPED"] = share
+                text, _state, result = self.one_test(share)
+                self.assertIn(f"until the watch stops. The sound clipped on {words} of beats.", text)
+                self.assertNotIn(cli.WHERE_TO_LOOK, text)
+                self.assertEqual((result["clipped_fraction"], result["first_read_clipped_fraction"]),
+                                 (float(share), float(share)))
+
+    def test_a_clean_test_sends_and_says_nothing_of_it(self):
+        os.environ["FAKE_TG_PR_S"] = "0.3"
+        for share in ("0", "0.01"):                                  # at Timegrapher's line, not over it
+            with self.subTest(share=share):
+                os.environ["FAKE_TG_CLIPPED"] = share
+                text, state, result = self.one_test(share)
+                self.assertNotIn("clipped", text)
+                self.assertNotIn("clipped", json.dumps([body for _rid, body in self.server.summaries]))
+                self.assertNotIn("clipped", json.dumps(result))
+                self.assertIsNone(state.first_clipped)
+
+    def test_the_first_reads_share_goes_on_being_sent_after_the_bridge_starts_again(self):
+        os.environ["FAKE_TG_CLIPPED"], os.environ["FAKE_TG_PR_CLIPPED"] = "0.8", "0"
+        os.environ["FAKE_TG_PR_S"] = "2"
+        self.server.queue.append(support.a_run())
+        code, text = self.run_until(lambda: bool(self.records()))
+        self.assertEqual(code, 130, text)
+        self.server.summaries.clear()
+        runs._children.clear()                                       # a new bridge process starts empty
+        code, text = self.run_until(lambda: bool(self.server.results))
+        self.assertIn("Watching 1 Power Reserve Test(s) started before", text)
+        self.assertEqual({summary.get("first_read_clipped_fraction") for summary in self.summaries()}, {0.8})
+        self.assertEqual(self.server.results[support.RUN_ID]["first_read_clipped_fraction"], 0.8)
+
+    def test_a_first_read_that_clips_and_finds_no_rate_says_so_beside_the_failure(self):
+        os.environ["FAKE_TG_HEARS"] = "a-microphone-not-this-one"
+        os.environ["FAKE_TG_CLIPPED"] = "1.0"
+        self.server.queue.append(support.a_run())
+        code, text = self.run_until(lambda: bool(self.server.failed))
+        self.assertEqual((self.server.failed, self.records()), ([(support.RUN_ID, "no_rate")], []))
+        self.assertIn("heard no regular beat, so there is no beat rate to hold. Nothing is recording.", text)
+        self.assertIn("start the test again. The sound clipped on 100% of beats. " + cli.WHERE_TO_LOOK, text)
 
 
 class TestTheFirstReadsRate(unittest.TestCase):
@@ -1254,6 +1370,33 @@ class TestTheStationsCommand(PowerReserveCase):
         self.assertIn("Stand 1 (DU, Stand-in Microphone): no watch", text)
         self.assertIn("Stand 2 (DU, Stand-in Microphone): a watch, 28,800 bph, 271 degrees", text)
 
+    def test_check_says_the_share_that_clipped_beside_what_each_stand_hears(self):
+        # 0.9.9: and past half the beats where to look, once, however many stands clip. A stand
+        # that hears no watch says it too: clipping may be why.
+        os.environ["FAKE_TG_HEARS"] = "mic-two"
+        self.bench.run("stations", "add", "Stand 2", "--device", "mic-two")
+        for share, words, advice in (("0.7", "70%", 1), ("0.5", "50%", 0)):
+            with self.subTest(share=share):
+                os.environ["FAKE_TG_CLIPPED"] = share
+                code, text = self.bench.run("stations", "check")
+                self.assertEqual(code, 0, text)
+                self.assertIn(f"Stand 1 (DU, Stand-in Microphone): no watch, sound clipped on {words} of beats\n",
+                              text)
+                self.assertIn("Stand 2 (DU, Stand-in Microphone): a watch, 28,800 bph, 271 degrees, sound "
+                              f"clipped on {words} of beats\n", text)
+                self.assertEqual(text.count(cli.WHERE_TO_LOOK), advice)
+
+    def test_by_hand_a_microphone_that_clips_says_so_where_it_is_picked(self):
+        os.environ["FAKE_TG_HEARS"], os.environ["FAKE_TG_CLIPPED"] = "mic-two", "0.96"
+        cli._interactive = lambda: True
+        cli._ask = lambda prompt, ended="": "1"                      # support.Bench puts both back
+        code, text = self.bench.run("stations", "add", "Stand 2")
+        cli._interactive = lambda: False
+        self.assertEqual(code, 0, text)
+        self.assertIn("1. Stand-in Microphone: a watch, 28,800 bph, 271 degrees, sound clipped on 96% of "
+                      "beats\n" + cli.WHERE_TO_LOOK, text)
+        self.assertEqual(self.stations()[1]["device"], "mic-two")    # said, and taken all the same
+
     def two_stations(self, second_device: str) -> None:
         settings = config.load_settings()
         settings.stations = [{"key": "stand-1", "name": "Stand 1", "device": "", "position": "DU"},
@@ -1426,6 +1569,36 @@ class TestTranslations(unittest.TestCase):
                     json.dumps(result, allow_nan=False)           # numbers, nulls and words only
         for ending in ("stopped", "by_hand", "limit", "stop_not_confirmed", "recording_failed", "input_failed"):
             self.assertNotEqual(cli.ending_words(ending), f"ended: {ending}")   # each said in words
+
+    def test_a_result_says_the_share_that_clipped_where_timegrapher_gives_one(self):
+        # 0.9.9: an hour's from its own caveat, the whole run's from the recorder's own check
+        # of the whole take (with Timegrapher's 1% asked of it, having no caveat), the first
+        # read's from the run's state. Each only where there is one: a clean run's result has
+        # the keys it had before.
+        import copy
+        import tempfile
+        record = copy.deepcopy(self.RECORD)
+        record["check"] = {"watch_heard": True, "bph": 28800,
+                           "clipping": {"samples": 900, "beats": 480, "beat_fraction": 0.25, "peak_dbfs": -0.0003}}
+        hour = record["power_reserve"]["hours"][0]
+        record["power_reserve"]["hours"] = [
+            {**hour, "caveats": [{"code": "clipped", "fraction": 0.4980}, {"code": "lift_unknown"}]},
+            {**hour, "hour": 1, "caveats": [{"code": "lift_unknown"}]},
+            {**hour, "hour": 2, "caveats": [{"code": "clipped", "fraction": 1.5}]}]
+        with tempfile.TemporaryDirectory() as tmp:
+            run = self._run(Path(tmp), json.dumps(record))
+            result = runs.result(run)
+            self.assertEqual(result["clipped_fraction"], 0.25)
+            self.assertNotIn("first_read_clipped_fraction", result)
+            self.assertEqual([h.get("clipped_fraction") for h in result["hours"]], [0.498, None, None])
+            self.assertEqual([h["caveats"] for h in result["hours"]],
+                             [["clipped", "lift_unknown"], ["lift_unknown"], ["clipped"]])
+            self.assertNotIn("clipped_fraction", result["hours"][1])
+            json.dumps(result, allow_nan=False)
+            run.first_clipped = 0.667
+            self.assertEqual(runs.result(run)["first_read_clipped_fraction"], 0.667)
+            record["check"]["clipping"]["beat_fraction"] = 0.0077     # a few loud knocks in a long run
+            self.assertNotIn("clipped_fraction", runs.result(self._run(Path(tmp), json.dumps(record))))
 
     def test_an_ending_is_said_in_words_on_the_console(self):
         # 0.9.1: the console said Timegrapher's code ("finished (stopped, ran 41 h 12 min)").

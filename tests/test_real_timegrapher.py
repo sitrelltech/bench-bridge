@@ -53,6 +53,29 @@ def _hiss(path: Path, seconds: int, rate: int = 48000) -> None:
         out.writeframes(samples.tobytes())
 
 
+def _too_loud(source: Path, out: Path, *, until_s: float | None = None) -> None:
+    """A copy of a 16-bit mono recording far too loud for its input (0.9.9): every sample 30
+    times over and cut at full scale, for its first `until_s` seconds or all of it."""
+    with wave.open(str(source), "rb") as recording:
+        channels, width, rate = recording.getnchannels(), recording.getsampwidth(), recording.getframerate()
+        samples = array.array("h")
+        samples.frombytes(recording.readframes(recording.getnframes()))
+    if (channels, width) != (1, 2):
+        raise ValueError(f"not 16-bit mono: {channels} channels of {width} bytes")
+    if sys.byteorder == "big":
+        samples.byteswap()
+    loud = len(samples) if until_s is None else int(until_s * rate)
+    samples = array.array("h", (max(-32768, min(32767, 30 * s)) if n < loud else s
+                                for n, s in enumerate(samples)))
+    if sys.byteorder == "big":
+        samples.byteswap()
+    with wave.open(str(out), "wb") as copy:
+        copy.setnchannels(1)
+        copy.setsampwidth(2)
+        copy.setframerate(rate)
+        copy.writeframes(samples.tobytes())
+
+
 @unittest.skipUnless(EXE and Path(EXE).is_file(), "Timegrapher is not installed on this computer")
 class TestTheRealProgram(unittest.TestCase):
     @classmethod
@@ -111,6 +134,37 @@ class TestTheRealProgram(unittest.TestCase):
         else:
             self.assertIn("rate_se", out)
         self.assertTrue(out["lift_default"])        # no lift angle was set
+
+    def test_a_recording_that_clips_says_its_share_and_a_clean_one_nothing(self):
+        # 0.9.9. The share comes from two places: a reading's own caveat, and the check of the
+        # whole take, which has no caveat beside it. Of a recording too loud for its first 15
+        # of 45 seconds the reading, taken from the 20th on, is clean, and a third of the
+        # whole take's beats are not.
+        self.assertEqual(self.record_doc["check"]["clipping"]["beat_fraction"], 0.0)
+        self.assertIsNone(reading.clipped_share_of_take(self.record_doc))
+        ids = dict(work_order_id="o-1", watch_item_id="w-1", reading_key="take-clipped-test",
+                   measured_at="2026-12-24T15:00:00+00:00", position="DU", seconds=45)
+        self.assertNotIn("clipped_fraction", reading.from_timegrapher(self.record_doc, self.report, **ids))
+        root = Path(self._tmp.name)
+        source = root / "first-read.wav"
+        timegrapher.synth(self.cmd, source, seconds=45)
+        for name, until_s, of_the_take, of_the_reading in (("all", None, 1.0, 1.0), ("a third", 15.0, 0.333, None)):
+            with self.subTest(clipped=name):
+                folder = root / f"clipped-{name.replace(' ', '-')}"
+                wav = folder.with_suffix(".wav")
+                _too_loud(source, wav, until_s=until_s)
+                document = timegrapher.record(self.cmd, folder, position="DU", seconds=45, audio_file=str(wav))
+                self.assertAlmostEqual(reading.clipped_share_of_take(document), of_the_take, delta=0.02)
+                self.assertEqual(runs.first_rate(document), 28800)          # its rate is found all the same
+                out = reading.from_timegrapher(document, timegrapher.session(self.cmd, folder), **ids)
+                self.assertTrue(out["watch_heard"])
+                if of_the_reading is None:
+                    self.assertNotIn("clipped_fraction", out)
+                    self.assertNotIn("clipped", out["caveats"])
+                else:
+                    self.assertAlmostEqual(out["clipped_fraction"], of_the_reading, delta=0.02)
+                    self.assertIn("clipped", out["caveats"])
+                    self.assertIn("sound clipped on 100% of beats", reading.summary(out))
 
     def test_a_lift_angle_given_is_the_one_the_report_uses(self):
         # 0.4.0: --lift reaches Timegrapher, its report names that lift angle and drops
@@ -371,6 +425,44 @@ class TestARealPowerReserveTest(unittest.TestCase):
         # least five of Timegrapher's readings, at the middle of its stretch.
         self.assertEqual(summaries[-1]["trend_step_s"], 15.0)
         self.assertTrue(all(point[0] % 15.0 == 7.5 for point in summaries[-1]["trend"]), summaries[-1]["trend"])
+
+    def test_a_run_that_clips_says_so_from_its_first_read_to_its_result(self):
+        # 0.9.9: the live file, the hour and the recorder's check of the whole run, each as the
+        # real program writes it, from a recording too loud throughout.
+        from bench_bridge import config, runs
+        os.environ.pop("BENCH_BRIDGE_TIMEGRAPHER_CMD", None)
+        cmd = timegrapher.command(EXE)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            timegrapher.synth(cmd, root / "synthetic.wav", seconds=40)
+            wav = root / "clipped.wav"
+            _too_loud(root / "synthetic.wav", wav)
+            settings = config.Settings(server="https://example.invalid", runs_dir=str(root / "runs"))
+            request = {"id": "77777777-7777-4777-8777-777777777777", "reading_key": "run-" + "c" * 32,
+                       "position": "DU", "station": "stand-1", "lift": 53.0, "label": "TST-3003_w1"}
+            run = runs.start(settings, cmd, request, audio_file=str(wav))
+            first = []
+            self.assertEqual(_through_the_first_read(self, settings, cmd, run, first), 28800)
+            self.assertAlmostEqual(run.first_clipped, 1.0, delta=0.02)
+            # A second or two in the latest reading has no beats yet, and so no share.
+            self.assertGreater(max(s.get("clipped_fraction", 0.0) for s in first), 0.9)
+            summaries, deadline = [], time.monotonic() + 120
+            while runs.running(run) and time.monotonic() < deadline:
+                summary = runs.summary(run)
+                if summary is not None:
+                    summaries.append(summary)
+                time.sleep(1.0)
+            self.assertFalse(runs.running(run), "the recorder did not end")
+            result = runs.result(run)
+        self.assertTrue(summaries)
+        self.assertEqual({s.get("first_read_clipped_fraction") for s in summaries}, {run.first_clipped})
+        self.assertGreater(summaries[-1]["clipped_fraction"], 0.9)
+        self.assertAlmostEqual(result["clipped_fraction"], 1.0, delta=0.02)
+        self.assertEqual(result["first_read_clipped_fraction"], run.first_clipped)
+        (hour,) = result["hours"]
+        self.assertIn("clipped", hour["caveats"])
+        self.assertAlmostEqual(hour["clipped_fraction"], 1.0, delta=0.02)
+        self.assertIsNotNone(hour["rate_s_per_day"])                  # read all the same
 
     def test_a_run_stopped_by_its_stop_file_ends_by_hand_with_its_hours(self):
         # 0.7.0: Timegrapher 1.1.0's --stop-file, asked for by the shop (its #1570):
