@@ -386,12 +386,12 @@ class TestTheBestOfOneSound(unittest.TestCase):
             if not can_cut:
                 raise timegrapher.TimegrapherError("unrecognized subcommand", "timegrapher_failed")
             self.assertEqual(sound, "the take")
-            self.assertTrue(0 < timeout <= 60)
+            self.assertTrue(60 < timeout <= 180)
             return from_s
 
         def record(_cmd, folder, *, position, seconds, audio_file, bph, lift, quiet, timeout):
             self.assertEqual((position, seconds, lift, quiet), ("DU", 45, 38.0, True))
-            self.assertTrue(0 < timeout <= 60)
+            self.assertTrue(60 < timeout <= 180)
             reads.append((bph, audio_file))
             answer = answers.pop(0)
             if isinstance(answer, Exception):

@@ -250,7 +250,7 @@ hours pass.
 - **A rate counts as none** without seconds a day, with fewer than 80 of 100 beats it makes, or,
   below 18,000 bph, with more than 1,000 seconds a day. That is what a noise names. So does any rate
   where a faster one can still be the watch's: only 60 to 93 of 100 of its beats were found in either
-  place, or one of these reads failed, or they took longer than a minute.
+  place, or one of these reads failed, or they took longer than three minutes.
 - **A slow one is held only when it is sure.** Few watches beat slower than 18,000 bph, and a faster
   one is read so, every time, with noises about it or with one side hardly heard. So below 18,000
   bph the watch must have been measured whole, with an amplitude of 150 degrees or more: a watch
