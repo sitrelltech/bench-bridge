@@ -179,9 +179,10 @@ class TestTheRule(GainCase):
         # Held by another program for an instant: read again. For good, or damaged: found where it was left,
         # and the others' stay.
         read, held = Path.read_text, [1, 1]
-        with mock.patch.object(gain, "HELD_S", 0), mock.patch.object(Path, "read_text", lambda *args: (
+        with mock.patch.object(gain.time, "sleep") as waited, mock.patch.object(Path, "read_text", lambda *args: (
                 held and held.pop() and (_ for _ in ()).throw(PermissionError(13, "busy")), read(*args))[1]):
             self.assertEqual((gain.found_at(A, -6.0), held), (14.0, []))
+        self.assertEqual(waited.call_args_list, 2 * [mock.call(gain.HELD_S)])
         with mock.patch.object(gain, "HELD_S", 0), \
                 mock.patch.object(Path, "read_text", side_effect=PermissionError(13, "busy")):
             self.assertEqual(gain.found_at(A, -6.0), -6.0)
@@ -410,16 +411,19 @@ class TestTheRule(GainCase):
             said = ask(*args)
             if silent and args[0] == silent[0]:
                 silent.pop(0)
+                if failed:
+                    return {"error": "Windows answered 0x88890004"}
                 raise gain.ControlError("Windows did not answer within 10 seconds")
             return said
 
         loud, quiet = {"watch_dbfs": -14.0}, {"watch_dbfs": -40.0}
         with mock.patch.object(gain, "_ask_windows", unanswered):
-            silent[:] = ["level", "read"]
-            done = self.take(level_db=14.0, **loud)
-            self.assertEqual((done.how, done.takes, self.level(), silent), (gain.SET, 2, 2.0, []))
-            done = self.take(**quiet)                             # to the next watch, as after any other change
-            self.assertEqual((done.how, done.takes, self.level(), gain._levels()), (gain.SET, 2, 14.0, {}))
+            for failed in (True, False):                          # an error once it is made is no refusal either
+                silent[:] = ["level", "read"]
+                done = self.take(level_db=14.0, **loud)
+                self.assertEqual((done.how, done.takes, self.level(), silent), (gain.SET, 2, 2.0, []))
+                done = self.take(**quiet)                         # to the next watch, as after any other change
+                self.assertEqual((done.how, done.takes, self.level(), gain._levels()), (gain.SET, 2, 14.0, {}))
             silent[:] = ["level", "read"]                         # at once, where no watch was heard
             done = self.take(heard=False, **loud)
             self.assertEqual((done.how, self.level(), gain._levels()), (gain.PUT_BACK, 14.0, {}))
@@ -459,6 +463,30 @@ class TestTheRule(GainCase):
                          (gain.REFUSED, 2.0, {A: {"found_db": 14.0, "left_db": 2.0}}))
         done = self.take(watch_dbfs=-40.0, refuses=False)
         self.assertEqual((done.how, self.level(), gain._levels()), (gain.SET, 14.0, {}))
+
+    def test_a_change_made_after_its_time_is_still_the_bridges_to_give_back(self):
+        # Windows does not answer in time, says that the level is where it was, and changes it only then.
+        ask, late = gain._ask_windows, []
+
+        def slow(*args):
+            if args[0] == "level" and not late:
+                late.append(args)
+                raise gain.ControlError("Windows did not answer within 10 seconds")
+            said = ask(*args)
+            if args[0] == "read" and late[-1:] not in ([], [None]):
+                ask(*late[-1])
+                late.append(None)
+            return said
+
+        with mock.patch.object(gain, "_ask_windows", slow):
+            done = self.take(level_db=14.0, watch_dbfs=-14.0)
+            self.assertEqual((done.how, self.level(), gain._levels()),
+                             (gain.REFUSED, 2.0, {A: {"found_db": 14.0, "left_db": 14.0, "asked_db": 2.0}}))
+            done = self.take(watch_dbfs=-40.0)
+            self.assertEqual((done.how, done.takes, self.level(), gain._levels()), (gain.SET, 2, 14.0, {}))
+            late.clear()                                          # and at once, where no watch was heard
+            done = self.take(heard=False, watch_dbfs=-14.0)
+            self.assertEqual((done.how, self.level(), gain._levels()), (gain.PUT_BACK, 14.0, {}))
 
     def test_a_change_whose_answer_is_lost_is_not_taken_for_none(self):
         ask, silent = gain._ask_windows, []

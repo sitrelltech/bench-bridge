@@ -99,11 +99,12 @@ WENT_WRONG = "setting it went wrong"
 
 class ControlError(Exception):
     """Windows would not show a microphone's controls, or change one. The message is for the
-    log and for `bench-bridge gain`; `unsure` says that the change may have been made (_change)."""
+    log and for `bench-bridge gain`; `unsure` says that the change may have been made (_change), and
+    `refused` that Windows answered, and said no."""
 
-    def __init__(self, what: str, unsure: bool = False):
+    def __init__(self, what: str, unsure: bool = False, refused: bool = False):
         super().__init__(what)
-        self.unsure = unsure
+        self.unsure, self.refused = unsure, refused
 
 
 @dataclass(frozen=True)
@@ -161,7 +162,7 @@ def _ask_windows(*args) -> dict:
 
 def _controls(answer: dict) -> Controls:
     if answer.get("error"):
-        raise ControlError(str(answer["error"])[:200])
+        raise ControlError(str(answer["error"])[:200], refused=True)
     automatic, lowest = answer.get("automatic"), number(answer.get("lowest_db"))
     if lowest is not None and answer.get("hardware") is not True:
         # Not the microphone's own level but a number Windows multiplies its sound by. Under 0
@@ -511,14 +512,15 @@ class Setting:
         return True
 
     def _move(self, to: float) -> None:
-        """Its level, to `to`. Written down before Windows is asked and again as it says where it is. Where
-        that is where it was, nothing was asked for: a level someone then sets near it is theirs."""
+        """Its level, to `to`. Written down before Windows is asked and again as it says where it is. Once
+        it refused, nothing was asked for: a level someone then sets near it is theirs. While it only has
+        not answered, the change can still be made, after its time, and is the bridge's to give back."""
         self.left, self.asked = self.now.level, to
         _keep(self.device, self.most, self.left, to)
         try:
             self.now = _set_level(self.device, self.now, to)
         except ControlError as exc:
-            if not exc.unsure:
+            if exc.refused:
                 self._stays()
             raise
         self._stays()
