@@ -933,17 +933,19 @@ def summary(run: Run, *, own_trend: bool = True, settling: bool = False) -> dict
     and with no trend: the run's own trend starts with the recording.
 
     Since 0.9.9 every summary of the recording also says the share of the first read's beats
-    that clipped, where any worth noting did, beside the latest reading's own. Of a test that
-    started over (start_over, 1.1.0) it says None where none did: it may have said a share of
-    the first read it had before. While the first read's microphone is being set (`settling`,
-    1.0.0: gain.Setting) the read's own share is left out: it is being seen to, so nobody else
-    need."""
+    that clipped, where any worth noting did, beside the latest reading's own. A test that
+    started over (start_over, 1.1.0) says None where none did, and while its new first read
+    listens: it may have said a share of the one it had before. While the first read's
+    microphone is being set (`settling`, 1.0.0: gain.Setting) the read's own share is left out:
+    it is being seen to, so nobody else need."""
     if run.first_reading:
         out = live.summary_from_timegrapher(live.read_document(run.bridge_dir / FIRST_LIVE_FILE))
         if out is not None:
             out.update(done=False, trend=[])
             if settling:
                 out.pop("clipped_fraction", None)
+            if run.broke_off:
+                out["first_read_clipped_fraction"] = None
         return out
     document = live.read_document(run.bridge_dir / LIVE_FILE)
     out = live.summary_from_timegrapher(document)

@@ -166,11 +166,13 @@ class TestATestThatBreaksOff(PowerReserveCase):
         os.environ["FAKE_TG_PR_S"] = "1.5"
         self.bench.breaks_off(recorders=1, at_s=40)
         self.begin()
-        start_over, phases = runs.start_over, []
+        start_over, phases, before = runs.start_over, [], []
 
         def starts_over(run):
             phases.append((run.phase, run.bph, run.first_clipped, bool(run.stop_file)))
             os.environ["FAKE_TG_BPH"], os.environ["FAKE_TG_CLIPPED"] = "18000", "0"     # what the new first read hears
+            self.bench.scenario("slow", slow_s=2)                        # for long enough to send its figures
+            before.append(len(self.server.summaries))
             start_over(run)
             phases.append((run.phase, run.bph, run.first_clipped, bool(run.stop_file)))
 
@@ -178,10 +180,11 @@ class TestATestThatBreaksOff(PowerReserveCase):
             code, text = self.run_until(self.over)
         self.assertEqual((list(self.server.results), self.server.failed), ([support.RUN_ID], []), text)
         self.assertEqual(phases, [(runs.RECORDING, 21600, 0.6, True), (runs.FIRST_READ, None, None, False)])
-        # The server may have the share of the first read that is gone: it is told there is none now.
-        said = [body["summary"] for _, body in self.server.summaries if body.get("summary")]
-        self.assertIn("first_read_clipped_fraction", said[-1])
-        self.assertIsNone(said[-1]["first_read_clipped_fraction"])
+        # The server may have the share of the first read that is gone: it is told there is none now, from
+        # the new one's first figures on.
+        said = [body["summary"] for _, body in self.server.summaries[before[0]:] if body.get("summary")]
+        self.assertEqual({one.get("first_read_clipped_fraction", "not said") for one in said}, {None}, said)
+        self.assertGreater(len([one for one in said if one["trend"] == []]), 1, said)
         self.assertNotIn("first_read_clipped_fraction", self.server.results[support.RUN_ID])
         self.assertEqual(len(self.first_reads()), 2)
         held = [argv[argv.index("--bph") + 1] for argv in self.records()]
