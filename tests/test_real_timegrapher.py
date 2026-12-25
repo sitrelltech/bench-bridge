@@ -19,6 +19,7 @@ import json
 import math
 import os
 import random
+import re
 import sys
 import tempfile
 import time
@@ -103,6 +104,14 @@ def _knocks(source: Path, out: Path, *at_s: float) -> None:
         for n in range(int(at * rate), int((at + 0.1) * rate)):
             samples[n] *= 100
     _write(out, samples, rate)
+
+
+def _hushed(path: Path, from_s: float, to_s: float) -> None:
+    """Take the sound between these seconds out of a recording, as a noise there can hide the beats (1.1.0)."""
+    samples, rate = _read(path)
+    samples = list(samples)
+    samples[int(from_s * rate):int(to_s * rate)] = [0] * (int(to_s * rate) - int(from_s * rate))
+    _write(path, samples, rate)
 
 
 def _plain_ticks(out: Path, bph: int, rate: int = 48000) -> None:
@@ -487,6 +496,23 @@ class TestTheBeatRateOfARealSound(unittest.TestCase):
         named = 14400, "gave 14,400 bph with no amplitude"
         self.assertEqual(self.settles(self.root / "sided.wav"),
                          (named, (28800, ""), True) if self.cuts else (named, named, False))
+
+    def test_the_same_with_some_of_its_beats_hidden(self):
+        # Where those of the sound from its 10th second are counted: 122 of 140. From its 20th all are there.
+        _one_sided(self.synthetic(28800, "--snr", "80"), self.root / "sided.wav", 28800, 0.25)
+        _hushed(self.root / "sided.wav", 28.0, 30.3)
+        named = 14400, "gave 14,400 bph with no amplitude"
+        with self.assertLogs("bench_bridge", "INFO") as said:
+            self.assertEqual(self.settles(self.root / "sided.wav"),
+                             (named, (28800, ""), True) if self.cuts else (named, named, False))
+        some = re.findall(r"its sound has \d\d of 100 beats of 28,800 bph from its second (\d+) on", str(said.output))
+        self.assertEqual(some, ["10"] if self.cuts else [], said.output)
+
+    def test_a_watch_with_one_side_a_tenth_as_loud(self):
+        # No read finds those beats, so nothing tells it from a slow one, and it is held at no rate.
+        _one_sided(self.synthetic(28800, "--snr", "80"), self.root / "sided.wav", 28800, 0.1)
+        named = 14400, "gave 14,400 bph with no amplitude"
+        self.assertEqual(self.settles(self.root / "sided.wav"), (named, named, False))
 
     def test_a_watch_measured_whole_at_half_its_rate(self):
         # With one side half as loud, and an amplitude of 134 degrees at that. 1.0.1 finds none.

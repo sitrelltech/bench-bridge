@@ -163,8 +163,11 @@ AGAIN_WITHIN_S = 60.0                    # and for how long at most, in all
 SAME_S_PER_DAY = 30.0                    # two readings of the same beats differ by a few seconds a day at most
 SURE_S_PER_DAY = 1000.0                  # few watches are further out than this; a beat rate read wrong is
 SLOW_BPH = 18000                         # few beat slower, and a faster one can be read as one of these
+FASTEST_BPH = 36000                      # few beat faster
 MOST_BEATS = 0.8                         # a rate counts where so many of the beats it makes are found,
-NEARLY_ALL = 0.93                        # and a faster one than was named where so many are
+NEARLY_ALL = 0.93                        # and a faster one than was named where so many are;
+SOME_BEATS = 0.6                         # where only so many are, a noise can have hidden the others
+SMALL_DEG = 150.0                        # a slow watch wound up swings wider; a faster one read as slow does not
 # 0.9.1: how often a recording test's live file is read for its own trend (Sampler). Timegrapher
 # replaces the file about once a second of sound, and after 1.1.0 keeps only the newest reading
 # of each second for sure, so it is read twice as often and no reading is missed.
@@ -824,9 +827,16 @@ def settled(document: dict, heard: list, sure: bool) -> int:
     (_surest), and from what the ones before it did (`heard`: a rate, or None for none; this one's is
     added). A rate that is not sure can be a wrong one, and it would be held for days. So the bench then
     listens again, in a take of its own, and what two listens agree on is the answer: a rate, or that
-    there is none. Raises ListenAgain, or RunError `no_rate` where two gave none or three gave no two
+    there is none. A rate below SLOW_BPH that is not sure is none, however often it comes: few watches
+    beat so slowly, and a faster one with noises about it, or with one side hardly heard, is read as such
+    a one every time. Raises ListenAgain, or RunError `no_rate` where two gave none or three gave no two
     alike."""
     rate, odd = _rate_and_doubt(document)
+    if rate is not None and not sure:
+        odd = odd or f"gave {rate:,} bph"
+        if rate <= SLOW_BPH:
+            odd += ", as a faster watch can in a noise or with one side hardly heard"
+        rate = rate if rate >= SLOW_BPH else None
     twice = rate in heard
     heard.append(rate)
     if rate is not None and (sure or twice):
@@ -846,7 +856,11 @@ def _rate_and_doubt(document: dict) -> tuple:
 
     Timegrapher can name a rate for a noise, or for a watch that beats at another one. Then it gives no
     seconds a day, or more than a watch is out by, or it found far from all the beats that rate makes:
-    that is no rate. A usual one so far out is one still, for a watch that needs a repair."""
+    that is no rate. A usual one so far out is one still, for a watch that needs a repair.
+
+    And a watch heard from one side alone is measured at half its rate, with seconds a day and with an
+    amplitude: 120 to 137 degrees in every sound tried, where slow ones that truly are slow had 225 and
+    more. A test begins with the watch wound up, so a smaller one than SMALL_DEG is a doubt there."""
     try:
         bph = first_rate(document)
     except RunError as exc:
@@ -860,7 +874,12 @@ def _rate_and_doubt(document: dict) -> tuple:
     if abs(rate) > SURE_S_PER_DAY:
         return (bph if bph >= SLOW_BPH else None,
                 f"gave {bph:,} bph, {abs(rate):,.0f} seconds a day {'fast' if rate > 0 else 'slow'}")
-    return bph, "" if number(check.get("amplitude_deg")) is not None else f"gave {bph:,} bph with no amplitude"
+    amplitude = number(check.get("amplitude_deg"))
+    if amplitude is None:
+        return bph, f"gave {bph:,} bph with no amplitude"
+    if bph < SLOW_BPH and amplitude < SMALL_DEG:
+        return bph, f"gave {bph:,} bph with an amplitude of only {amplitude:.0f} degrees"
+    return bph, ""
 
 
 def _beats_found(check: dict) -> float:
@@ -915,16 +934,22 @@ def _read_again(cmd: list, run: Run, document: dict) -> tuple:
     watch, and a watch with one side far quieter is named at half its rate from wherever it is read, even
     with an amplitude: a 28,800 one with a side at a quarter was measured at 14,400 with 135 degrees. So
     the sound is read at twice the best rate and at one and a half times it. Beats that are really there
-    are nearly all found, and give the same seconds a day: at a watch's own rate 98 of 100 and more in
-    every sound tried, and at a faster one 87 at most. On Auto no watch was ever measured whole at a wrong
-    rate faster than SLOW_BPH, so that one is not looked into.
+    are nearly all found, and give the same seconds a day. On Auto no watch was ever measured whole at a
+    wrong rate faster than SLOW_BPH, so that one is not looked into.
+
+    At a watch's own rate 98 of 100 beats and more are found, and at a faster one half of them as a rule,
+    and 85 at most in the sounds tried. But a knock at just the wrong moment left 83 to 88 to a watch that
+    is not loud, once with no seconds a day. So where only some are found the look is made once more, from
+    the 20th second, and if nearly all are not found there either this sound tells neither rate. That goes
+    for no faster rate than FASTEST_BPH: of the beats of 50,400 bph, which hardly any watch has, a 25,200
+    one showed 81 of 100 with no noise at all.
 
     What is left is sure where the watch was measured whole. On some watches Timegrapher never finds an
     amplitude: there one rate from all three places, with the same seconds a day, is as good as another
     listen, which would open the microphone once more. Not a rate below SLOW_BPH, though: that is what
     noises make of a faster watch."""
     folder, found, until = run.bridge_dir / AGAIN_DIR, [document], time.monotonic() + AGAIN_WITHIN_S
-    sounds = {}
+    sounds, unclear = {}, False
 
     def read(from_s: int, bph: int | None = None) -> dict:
         name = f"from {from_s} s"
@@ -950,6 +975,14 @@ def _read_again(cmd: list, run: Run, document: dict) -> tuple:
     def best() -> dict:
         return max(found, key=lambda one: (whole(one), rate(one)))
 
+    def beats_of(faster: int, one: dict) -> float:
+        """The share of the beats of this rate that a look for them found, or 0.0 where it heard no watch
+        at this rate, or one with other seconds a day."""
+        check = one["check"]
+        heard = check.get("watch_heard") is True and number(check.get("bph")) == faster
+        its_own = heard and (number(check.get("rate_s_per_day")) is None or the_same(one, best()))
+        return _beats_found(check) if its_own else 0.0
+
     log.info("run %s: its first read %s; its sound is read again", run.id,
              _rate_and_doubt(document)[1] or f"gave {rate(document):,} bph, which a faster watch can be read as")
     try:
@@ -963,12 +996,22 @@ def _read_again(cmd: list, run: Run, document: dict) -> tuple:
         if whole(best()) and named > SLOW_BPH:
             return best(), True
         for faster in (2 * named, 3 * named // 2):
-            if faster < HUM_BPH:                                  # the most Timegrapher takes, and never held
-                one = read(AGAIN_FROM_S[0], faster)
-                if rate(one) == faster and the_same(one, best()) and _beats_found(one["check"]) >= NEARLY_ALL:
+            if faster >= HUM_BPH:                                 # the most Timegrapher takes, and never held
+                continue
+            for from_s in AGAIN_FROM_S:
+                one = read(from_s, faster)
+                there = beats_of(faster, one)
+                if there >= NEARLY_ALL and the_same(one, best()):
                     log.info("run %s: its sound has the beats of %s bph, not only of %s", run.id, f"{faster:,}",
                              f"{named:,}")
                     return one, True
+                if there < SOME_BEATS or faster > FASTEST_BPH:
+                    break
+                log.info("run %s: its sound has %.0f of 100 beats of %s bph from its second %d on", run.id,
+                         100 * there, f"{faster:,}", from_s)
+                unclear = True
+        if unclear:
+            return best(), False
         alike = named >= SLOW_BPH and [rate(one) for one in found] == [named] * 3 and the_same(*found)
         if alike:
             log.info("run %s: its sound gives %s bph from all three places", run.id, f"{named:,}")
@@ -976,7 +1019,7 @@ def _read_again(cmd: list, run: Run, document: dict) -> tuple:
     except (timegrapher.TimegrapherError, LookupError, OSError, TypeError) as exc:
         log.info("run %s: its sound could not be read again (%s), as with a Timegrapher before 1.1.0", run.id,
                  getattr(exc, "code", type(exc).__name__))
-        return best(), whole(best())
+        return best(), whole(best()) and not unclear
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 

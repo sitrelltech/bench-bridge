@@ -1267,8 +1267,8 @@ def _begin_recording(client: backoffice.Client, settings: config.Settings, cmd, 
                     reason, why = "sound_crashed", SOUND_CRASHED
             _first_read_over(run, False)
             log.warning("run %s: no recording after the first read, %s", run.id, reason)
-            advice = {"no_rate": " Check that the watch is wound and on the stand, keep the bench "
-                                 "quiet, and start the test again.",
+            advice = {"no_rate": " Check that the watch is wound, seat it on the stand again, keep the "
+                                 "bench quiet, and start the test again.",
                       # 0.9.7: the station's microphone is not there (runs.begin_recording).
                       "microphone_missing": " Check that it is plugged in, in the USB port it "
                                             "was set up on, and start the test again. In another "

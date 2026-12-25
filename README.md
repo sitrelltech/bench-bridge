@@ -240,19 +240,29 @@ hours pass.
   while the next stands are being loaded), and so does one side far quieter than the other, even
   with an amplitude. So a rate of 18,000 bph or less, and one with no amplitude, is also read at
   twice that and at one and a half times it. Where 93 of 100 beats of the faster rate are there,
-  with the same seconds a day, it is the watch's. Where they are not, the first one is held if the
-  watch was measured whole at it. On some watches Timegrapher never finds an amplitude: there one
-  rate from all three places, with the same seconds a day, is enough from 18,000 bph on.
+  with the same seconds a day, it is the watch's. A noise can hide some of them, so where only 60
+  to 93 are found it is read once more from the 20th second, and if they are not there either this
+  sound settles nothing (up to 36,000 bph: hardly any watch beats faster). Where there are fewer,
+  the first one is held if the watch was measured whole at it. On some watches Timegrapher never
+  finds an amplitude: there one rate from all three places, with the same seconds a day, is enough
+  from 18,000 bph on.
 - **A rate counts as none** without seconds a day, with fewer than 80 of 100 beats it makes, or,
   below 18,000 bph, with more than 1,000 seconds a day. That is what a noise names.
+- **A slow one is held only when it is sure.** Few watches beat slower than 18,000 bph, and a faster
+  one is read so, every time, with noises about it or with one side hardly heard. So below 18,000
+  bph the watch must have been measured whole, with an amplitude of 150 degrees or more: a watch
+  that is wound up has that, and one read at half its rate had 120 to 137. If not, that listen gave
+  no rate, however often it is the same one.
 - **A second listen.** Where the sound settles nothing, the bridge listens for another 45 seconds,
   in a new take, and a third time where those two differ. What two of them agree on is the answer: a
   beat rate, which is then held, or none, and the test fails as `no_rate`. An empty stand is
   therefore said after about a minute and a half, and a test started at a bench that stays noisy
   ends so too: start it again with the bench quiet. The window says each time why it listens again.
 - **What it cannot tell** is whose watch it heard: one on the next stand that is as loud at this
-  microphone as its own can be the one that is named. And a watch with one side so quiet that
-  Timegrapher hears only the other is tested at half its beat rate, with about half its amplitude.
+  microphone as its own can be the one that is named. Nor does it find the beats of a side that is
+  hardly heard. Such a watch is held at no rate, and a test that keeps ending so wants the watch
+  seated again, so that both its sides reach the microphone. One of 36,000 bph is held at 18,000,
+  where many watches do beat, with about half its amplitude.
 - **A station** is one stand and its microphone. `setup` names the stand on the bench's
   microphone ("Stand 1" by default) and the position it holds the watch in. The bridge reports
   its stations to the server when it starts; which microphone a station is never leaves this

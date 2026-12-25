@@ -11,17 +11,20 @@ named at half its rate (test_real_timegrapher.py shows the real program doing so
 What these hold:
 
   * a read that measured the watch whole at a usual rate settles it at once, as it always did;
-  * a rate counts only with seconds a day, no more of them than a watch is out by, and nearly all of the
-    beats it makes. What a noise names has one of these missing;
+  * a rate counts only with seconds a day, no more of them than a watch is out by, and most of the beats
+    it makes. What a noise names has one of these missing;
   * a rate with no amplitude, a slow one, and none are looked into in the read's own sound: from its 10th
     second, from its 20th, and at twice and at one and a half times the best rate, since a noise or one
     side far quieter makes a watch read as a slower one, even with an amplitude. A faster rate whose
-    beats are there settles it, and so does a watch measured whole. So does one rate from all three
-    places that is not a slow one, as on a watch Timegrapher finds no amplitude on. No microphone is
-    opened for any of it, and the bridge goes on asking for work meanwhile;
+    beats are nearly all there settles it. One that has only some of them is looked for from the 20th
+    second too, and if it is no clearer there the sound tells neither rate;
+  * where none is there, a watch measured whole settles it, and so does one rate from all three places
+    that is not a slow one, as on a watch Timegrapher finds no amplitude on. No microphone is opened for
+    any of it, and the bridge goes on asking for work meanwhile;
   * where its sound settles nothing, or a Timegrapher before 1.1.0 cannot cut a sound, it is followed by
     another first read, in a take of its own. What two of three agree on is the answer: a rate, which is
-    held, or none, which ends the test;
+    held, or none, which ends the test. A slow rate that is not sure is none, however often it comes, and
+    a slow one is not sure with an amplitude as small as a watch heard from one side alone is given;
   * one abandoned while its sound is read again is over at once, and another test on its stand starts
     only then;
   * a start again for the microphone's sake, or for a recording that broke off, uses up none of the
@@ -64,6 +67,7 @@ WHOLE = whole()
 NO_WATCH = {"watch_heard": False, "bph": None, "rate_s_per_day": None, "amplitude_deg": None, "beats_found": 0,
             "beats_expected": None}
 HUM = whole(72000)
+AS_A_FASTER_ONE = ", as a faster watch can in a noise or with one side hardly heard"
 
 
 class TestWhatSettlesIt(unittest.TestCase):
@@ -88,10 +92,12 @@ class TestWhatSettlesIt(unittest.TestCase):
                 (28800, True, [doubtful(14400), WHOLE]),
                 (28800, True, [NO_WATCH, WHOLE]),
                 (28800, True, [HUM, WHOLE]),
-                (28800, True, [doubtful(14400), doubtful(12000), WHOLE]),
-                (14400, False, [doubtful(14400), doubtful(14400)]),         # a watch that always reads so
+                (28800, True, [doubtful(18000), doubtful(21600), WHOLE]),
+                (14400, True, [NO_WATCH, whole(14400)]),
+                (18000, False, [doubtful(18000), doubtful(18000)]),         # a watch that always reads so
+                (18000, False, [whole(18000), whole(18000)]),
                 (28800, False, [NO_WATCH, doubtful(28800), doubtful(28800)]),
-                (14400, False, [doubtful(14400), NO_WATCH, doubtful(14400)]),
+                (28800, False, [doubtful(28800), doubtful(14400), doubtful(28800)]),
                 (21600, False, [whole(21600, rate_s_per_day=1500.0)] * 2)):   # far out, and so it is
             with self.subTest(reads=reads):
                 held, listens, said = self.after(*reads, sure=sure)
@@ -101,7 +107,7 @@ class TestWhatSettlesIt(unittest.TestCase):
         none = "Two listens of 45 seconds gave no beat rate to hold: the last "
         for why, reads in (
                 (none + "heard no regular beat.", [NO_WATCH, NO_WATCH]),
-                (none + "heard no regular beat.", [doubtful(14400), HUM, NO_WATCH]),
+                (none + "heard no regular beat.", [doubtful(18000), HUM, NO_WATCH]),
                 (none + "heard only 72,000 bph, which is what a timing microphone's own hum reads as with no watch "
                         "on the stand.", [NO_WATCH, HUM]),
                 # What a noise names, listen after listen.
@@ -110,10 +116,15 @@ class TestWhatSettlesIt(unittest.TestCase):
                  [no_rate(17280), whole(12000, rate_s_per_day=4317.0)]),
                 (none + "gave 43,200 bph, but only 66 of 100 beats that makes.",
                  [doubtful(43200, beats_found=119)] * 2),
-                ("3 listens of 45 seconds gave no two beat rates alike (14,400 bph, none, 12,000 bph), so there is "
-                 "none to hold.", [doubtful(14400), NO_WATCH, doubtful(12000)]),
-                ("3 listens of 45 seconds gave no two beat rates alike (14,400 bph, 12,000 bph, 21,600 bph), so "
-                 "there is none to hold.", [doubtful(14400), doubtful(12000), doubtful(21600)])):
+                # A slow rate that is not sure is what noises, or a side hardly heard, make of a faster watch.
+                (none + f"gave 14,400 bph with no amplitude{AS_A_FASTER_ONE}.", [doubtful(14400)] * 2),
+                (none + f"gave 14,400 bph{AS_A_FASTER_ONE}.", [whole(14400)] * 2),
+                (none + f"gave 17,280 bph with an amplitude of only 128 degrees{AS_A_FASTER_ONE}.",
+                 [NO_WATCH, whole(17280, amplitude_deg=128.4)]),
+                ("3 listens of 45 seconds gave no two beat rates alike (18,000 bph, none, 21,600 bph), so there is "
+                 "none to hold.", [doubtful(18000), NO_WATCH, doubtful(21600)]),
+                ("3 listens of 45 seconds gave no two beat rates alike (18,000 bph, 28,800 bph, 21,600 bph), so "
+                 "there is none to hold.", [doubtful(18000), doubtful(28800), doubtful(21600)])):
             with self.subTest(reads=reads):
                 self.assertEqual(self.after(*reads)[:2], (why, len(reads)))
 
@@ -128,6 +139,11 @@ class TestWhatSettlesIt(unittest.TestCase):
                 ({"beats_found": None, "beats_expected": None}, 28800, ""),
                 ({"amplitude_deg": None}, 28800, "gave 28,800 bph with no amplitude"),
                 ({"amplitude_deg": float("nan")}, 28800, "gave 28,800 bph with no amplitude"),
+                ({"amplitude_deg": 120.0}, 28800, ""),                      # one that needs a service
+                ({"bph": 18000, "amplitude_deg": 120.0}, 18000, ""),
+                ({"bph": 17280, "amplitude_deg": 150.0}, 17280, ""),
+                ({"bph": 17280, "amplitude_deg": 149.4}, 17280,
+                 "gave 17,280 bph with an amplitude of only 149 degrees"),
                 ({"beats_found": 95}, None, "gave 28,800 bph, but only 79 of 100 beats that makes"),
                 ({"rate_s_per_day": None}, None, "gave 28,800 bph with no rate in seconds a day"),
                 ({"rate_s_per_day": None, "amplitude_deg": None}, None,
@@ -146,6 +162,9 @@ class TestWhatSettlesIt(unittest.TestCase):
         self.assertEqual(self.after(doubtful(28800), NO_WATCH)[2],
                          ["The first 45 seconds gave 28,800 bph with no amplitude.",
                           "The next 45 seconds heard no regular beat."])
+        self.assertEqual(self.after(whole(18000), doubtful(14400))[2],
+                         [f"The first 45 seconds gave 18,000 bph{AS_A_FASTER_ONE}.",
+                          f"The next 45 seconds gave 14,400 bph with no amplitude{AS_A_FASTER_ONE}."])
 
     def test_whose_sound_is_read_again_and_what_stands_where_that_came_to_grief(self):
         run, again = runs.Run(id="run-1", reading_key="run-" + "f" * 32, station="stand-1", position="DU",
@@ -156,7 +175,8 @@ class TestWhatSettlesIt(unittest.TestCase):
             raise SystemExit                                                # ends its thread with no word
 
         for check, sure, read in ((WHOLE, True, False), (whole(19800), True, False), (whole(18000), True, True),
-                                  (whole(14400), True, True), (doubtful(28800), False, True), (NO_WATCH, False, True)):
+                                  (whole(14400), True, True), (whole(14400, amplitude_deg=135.0), False, True),
+                                  (doubtful(28800), False, True), (NO_WATCH, False, True)):
             with self.subTest(check=check), mock.patch.object(runs, "_read_again", gone):
                 document, again[:] = {"check": check}, []
                 while True:
@@ -193,8 +213,10 @@ class TestTheBestOfOneSound(unittest.TestCase):
                 # A noise in each of the three places names two thirds of the watch's rate.
                 (half, [NO_WATCH, whole(21600)], 21600),
                 ([doubtful(12000)] * 3, [NO_WATCH, doubtful(18000)], 18000),
-                # Measured whole at half its rate, with one side a quarter as loud: read once more only for that.
-                ([whole(14400, amplitude_deg=135.0)], [doubtful(28800)], 28800),
+                # Measured whole at half its rate: read once more only for that.
+                ([whole(14400)], [doubtful(28800)], 28800),
+                # So was one with a side a quarter as loud, but for its amplitude.
+                ([whole(14400, amplitude_deg=135.0)] * 3, [doubtful(28800)], 28800),
                 ([whole(18000, amplitude_deg=120.0)], [whole(36000)], 36000),
                 ([NO_WATCH, whole(14400)], [WHOLE], 28800),
                 ([NO_WATCH, NO_WATCH, doubtful(14400)], [WHOLE], 28800)):
@@ -204,8 +226,8 @@ class TestTheBestOfOneSound(unittest.TestCase):
                 self.assertEqual(asked[-1], (held, 10))
 
     def test_and_one_whose_beats_are_not_is_not(self):
-        for look in (NO_WATCH, no_rate(28800), whole(rate_s_per_day=-361.5), whole(rate_s_per_day=36.0),
-                     whole(beats_found=104),                                # 87 of 100, the most there was
+        for look in (NO_WATCH, whole(watch_heard=False), whole(rate_s_per_day=-361.5), whole(rate_s_per_day=36.0),
+                     whole(beats_found=71),                                 # 59 of 100: every second one, and some
                      whole(19800)):                                         # not the rate it was asked for
             for first, rest, sure in ((whole(14400), [], True), (whole(18000), [], True),
                                       (doubtful(14400), [doubtful(14400)] * 2, False),
@@ -216,6 +238,39 @@ class TestTheBestOfOneSound(unittest.TestCase):
                     best, said, asked = self.read_again(first, [*rest, *looks])
                     self.assertEqual((best, said), (first, sure))
                     self.assertEqual(asked[-2:], [(2 * slow, 10), (3 * slow // 2, 10)])
+
+    def test_one_only_some_of_whose_beats_are_is_looked_at_from_the_20th_second_too(self):
+        half, some = [doubtful(14400)] * 3, whole(beats_found=105)          # 88 of 100: a noise hid the others
+        for reads, looks, best, sure, places in (
+                (half, [some, WHOLE], WHOLE, True, [(28800, 10), (28800, 20)]),
+                (half, [whole(beats_found=72), doubtful(28800)], doubtful(28800), True, [(28800, 10), (28800, 20)]),
+                # Nor are they there: this sound tells neither rate, however whole the slower one is.
+                (half, [some, NO_WATCH, NO_WATCH], half[0], False, [(28800, 10), (28800, 20), (21600, 10)]),
+                (half, [some, some, NO_WATCH], half[0], False, [(28800, 10), (28800, 20), (21600, 10)]),
+                # One with no seconds a day can be the watch as well, and is never taken for it.
+                (half, [some, whole(rate_s_per_day=None, beats_found=100), NO_WATCH], half[0], False,
+                 [(28800, 10), (28800, 20), (21600, 10)]),
+                ([whole(18000)], [whole(36000, rate_s_per_day=None), NO_WATCH, NO_WATCH], whole(18000), False,
+                 [(36000, 10), (36000, 20), (27000, 10)]),
+                (half, [whole(rate_s_per_day=36.0, beats_found=105), NO_WATCH], half[0], False,
+                 [(28800, 10), (21600, 10)]),
+                (half, [some, whole(beats_found=111), NO_WATCH], half[0], False,        # 92.5 of 100
+                 [(28800, 10), (28800, 20), (21600, 10)]),
+                ([whole(14400)], [some, NO_WATCH, NO_WATCH], whole(14400), False,
+                 [(28800, 10), (28800, 20), (21600, 10)]),
+                ([whole(18000)], [NO_WATCH, whole(27000, beats_found=80), NO_WATCH], whole(18000), False,
+                 [(36000, 10), (27000, 10), (27000, 20)]),
+                ([doubtful(18000)] * 3, [doubtful(36000, beats_found=127), NO_WATCH, NO_WATCH], doubtful(18000),
+                 False, [(36000, 10), (36000, 20), (27000, 10)]),
+                # The other faster one can still be the watch's.
+                (half, [some, NO_WATCH, whole(21600)], whole(21600), True, [(28800, 10), (28800, 20), (21600, 10)]),
+                # Hardly any watch beats faster than 36,000, and one that is slower shows some of those beats.
+                ([doubtful(25200)] * 3, [doubtful(50400, beats_found=170), NO_WATCH], doubtful(25200), True,
+                 [(50400, 10), (37800, 10)])):
+            with self.subTest(reads=reads, looks=looks):
+                stands, said, asked = self.read_again(reads[0], [*reads[1:], *looks])
+                self.assertEqual((stands, said), (best, sure))
+                self.assertEqual(asked[-len(places):], places)
 
     def test_where_none_is_whole_the_highest_rate_named_is_the_best(self):
         none = [NO_WATCH, NO_WATCH]
@@ -265,7 +320,8 @@ class TestTheBestOfOneSound(unittest.TestCase):
                                            (doubtful(28800), [doubtful(28800)] * 2 + [gone], doubtful(28800), False),
                                            (doubtful(14400), [doubtful(14400), whole(14400), NO_WATCH, gone],
                                             whole(14400), True),
-                                           (whole(18000), [gone], whole(18000), True)):
+                                           (whole(18000), [gone], whole(18000), True),
+                                           (whole(14400), [whole(beats_found=105), gone], whole(14400), False)):
             with self.subTest(first=first, answers=answers):
                 self.assertEqual(self.read_again(first, answers)[:2], (best, sure))
 
@@ -360,8 +416,30 @@ class TestItsSoundIsReadAgain(FirstReadCase):
         self.assertEqual((self.held(), self.server.failed, len(self.first_reads())), (["28800"], [], 1), text)
         self.assertEqual(self.done()[-1], "from 10 s at 28800")
 
+    def test_one_whose_beats_a_noise_hid_there_is_read_at_it_from_another_place(self):
+        self.bench.reads(doubtful(14400), again=[doubtful(14400), doubtful(14400),
+                                                 doubtful(28800, beats_found=105), WHOLE])
+        code, text = self.run_until(self.over, 3000)
+        self.assertEqual((self.held(), self.server.failed, len(self.first_reads())), (["28800"], [], 1), text)
+        self.assertEqual(self.done()[-2:], ["from 10 s at 28800", "from 20 s at 28800"])
+        self.assertIn(f"run {support.RUN_ID}: its sound has 88 of 100 beats of 28,800 bph from its second 10 on",
+                      self.bench.log_text())
+
+    def test_one_heard_from_one_side_alone_is_held_at_no_rate(self):
+        half = whole(14400, amplitude_deg=135.0)
+        self.bench.reads(half, half, again=[half, half, NO_WATCH, NO_WATCH] * 2)
+        code, text = self.run_until(self.over, 3000)
+        self.assertEqual((self.held(), self.server.failed, len(self.first_reads())),
+                         ([], [(support.RUN_ID, "no_rate")], 2), text)
+        self.assertEqual(self.states()[support.RUN_ID].heard, [None, None])
+        gave = f"gave 14,400 bph with an amplitude of only 135 degrees{AS_A_FASTER_ONE}."
+        self.assertIn(f"The first 45 seconds {gave} It listens for another", text)
+        self.assertIn(f"Two listens of 45 seconds gave no beat rate to hold: the last {gave} Nothing is recording. "
+                      "Check that the watch is wound, seat it on the stand again, keep the bench quiet, and start "
+                      "the test again.", text)
+
     def test_one_measured_whole_at_half_its_rate_is_too(self):
-        self.bench.reads(whole(14400, amplitude_deg=135.0), again=[doubtful(28800)])
+        self.bench.reads(whole(14400), again=[doubtful(28800)])
         code, text = self.run_until(self.over, 3000)
         self.assertEqual((self.held(), self.server.failed, len(self.first_reads())), (["28800"], [], 1), text)
         self.assertEqual(self.done(), ["cut from 10 s", "from 10 s at 28800"])
@@ -405,7 +483,7 @@ class TestItsSoundIsReadAgain(FirstReadCase):
         self.bench.reads(doubtful(14400), again=["fail"])
         code, text = self.run_until(self.over, 3000)
         self.assertEqual((self.held(), self.server.failed, len(self.first_reads())), (["28800"], [], 2), text)
-        self.assertEqual(self.states()[support.RUN_ID].heard, [14400, 28800])
+        self.assertEqual(self.states()[support.RUN_ID].heard, [None, 28800])
         self.assertIn("its sound could not be read again", self.bench.log_text())
         self.assertNotIn("stand-in)", text)                       # Timegrapher's own words stay out of the window
 
@@ -553,8 +631,8 @@ class TestItListensAgain(FirstReadCase):
         self.assertEqual(first, second)                                      # the same again, on Auto
         self.assertNotIn("--bph", second)
         run = self.states()[support.RUN_ID]
-        self.assertEqual((run.heard, run.bph, run.broke_off, run.state), ([14400, 28800], 28800, 0, "posted"))
-        why = "The first 45 seconds gave 14,400 bph with no amplitude."
+        self.assertEqual((run.heard, run.bph, run.broke_off, run.state), ([None, 28800], 28800, 0, "posted"))
+        why = f"The first 45 seconds gave 14,400 bph with no amplitude{AS_A_FASTER_ONE}."
         self.assertIn(f"{why} It listens for another 45 seconds, to be sure of the beat rate before it holds "
                       "one.", text)
         self.assertIn("28,800 bph found on listening again. Recording at that rate until the watch stops.", text)
@@ -567,14 +645,14 @@ class TestItListensAgain(FirstReadCase):
         self.assertIn("18,000 bph found twice. Recording at that rate until the watch stops.", text)
 
     def test_three_that_all_differ_end_the_test(self):
-        self.bench.reads(doubtful(14400), NO_WATCH, doubtful(12000))
+        self.bench.reads(doubtful(18000), NO_WATCH, doubtful(21600))
         code, text = self.run_until(self.over)
         self.assertEqual((self.server.failed, self.records(), len(self.first_reads())),
                          ([(support.RUN_ID, "no_rate")], [], 3), text)
         self.assertEqual(self.states()[support.RUN_ID].state, "failed")
-        self.assertIn("gave no two beat rates alike (14,400 bph, none, 12,000 bph), so there is none to hold. "
-                      "Nothing is recording. Check that the watch is wound and on the stand, keep the bench quiet, "
-                      "and start the test again.", text)
+        self.assertIn("gave no two beat rates alike (18,000 bph, none, 21,600 bph), so there is none to hold. "
+                      "Nothing is recording. Check that the watch is wound, seat it on the stand again, keep the "
+                      "bench quiet, and start the test again.", text)
 
     def test_what_it_heard_outlives_the_bridge(self):
         self.bench.reads(doubtful(18000), doubtful(18000))
@@ -587,7 +665,7 @@ class TestItListensAgain(FirstReadCase):
         self.assertEqual((self.held(), self.server.failed, len(self.first_reads())), (["18000"], [], 2), text)
 
     def test_one_that_broke_off_is_not_counted_and_loses_nothing(self):
-        self.bench.reads(doubtful(14400), NO_WATCH, {})
+        self.bench.reads(doubtful(18000), NO_WATCH, {})
         again, before = runs.first_read_again, []
 
         def then_again(settings, cmd, run):
@@ -599,9 +677,9 @@ class TestItListensAgain(FirstReadCase):
         with mock.patch.object(runs, "first_read_again", then_again):
             code, text = self.run_until(self.over)
         self.assertEqual((self.held(), self.server.failed, len(self.first_reads())), (["28800"], [], 4), text)
-        self.assertEqual(before, [[14400], [14400], [14400, None]])
+        self.assertEqual(before, [[18000], [18000], [18000, None]])
         run = self.states()[support.RUN_ID]
-        self.assertEqual((run.heard, run.broke_off), ([14400, None, 28800], 1))
+        self.assertEqual((run.heard, run.broke_off), ([18000, None, 28800], 1))
 
     def test_nor_one_its_microphone_was_set_in_and_it_is_set_as_often_as_ever(self):
         self.bench.microphones(mic_a={"automatic": True, "level_db": 0.0, "watch_dbfs": -12.0})
@@ -626,8 +704,8 @@ class TestItListensAgain(FirstReadCase):
                 mock.patch.object(gain.Setting, "finish", finished):
             code, text = self.run_until(self.over)
         self.assertEqual((self.held(), self.server.failed, len(self.first_reads())), (["28800"], [], 3), text)
-        self.assertEqual((reasons, ends), ([[], [14400]], [(3, 1, False)]))
-        self.assertEqual(self.states()[support.RUN_ID].heard, [14400, 28800])
+        self.assertEqual((reasons, ends), ([[], [None]], [(3, 1, False)]))
+        self.assertEqual(self.states()[support.RUN_ID].heard, [None, 28800])
 
 
 if __name__ == "__main__":
