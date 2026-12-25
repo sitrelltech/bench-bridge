@@ -429,6 +429,9 @@ class TestTheFirstRead(PowerReserveCase):
 
         def ending(run):
             ended.append(run.phase)
+            until = time.monotonic() + 20              # a busy computer starts it later than it is ended
+            while run.phase == runs.RECORDING and not self.records() and time.monotonic() < until:
+                time.sleep(0.01)
             end(run)
 
         runs.save, runs.end = refused, ending

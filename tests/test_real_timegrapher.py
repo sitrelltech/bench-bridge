@@ -444,11 +444,12 @@ def _through_the_first_read(test, settings, cmd, run, summaries=None) -> int:
                 summaries.append(summary)
         time.sleep(1.0)
     test.assertFalse(runs.running(run), "the first read did not end")
+    ends = time.monotonic() + runs.AGAIN_WITHIN_S + 30        # what else runs here goes first (timegrapher.BEHIND)
     while True:
         try:
             return runs.begin_recording(settings, cmd, run)
         except runs.NotYet:                                  # its sound is read again (1.1.0)
-            test.assertLess(time.monotonic(), deadline + 60, "its sound was not read again")
+            test.assertLess(time.monotonic(), ends, "its sound was not read again")
             time.sleep(0.2)
 
 
@@ -480,7 +481,7 @@ class TestTheBeatRateOfARealSound(unittest.TestCase):
         first = timegrapher.record(self.cmd, run.bridge_dir / runs.FIRST_READ_DIR, position="DU", seconds=45,
                                    audio_file=str(sound), lift=52.0)
         self.addCleanup(runs._again.pop, run.id, None)
-        ends = time.monotonic() + 120
+        ends = time.monotonic() + runs.AGAIN_WITHIN_S + 30    # what else runs here goes first (timegrapher.BEHIND)
         while True:
             try:
                 best, sure = runs._surest(self.cmd, run, first)
