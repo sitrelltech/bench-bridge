@@ -93,12 +93,13 @@ result again once the cause is put right (resent): taken, the run is a posted on
 
 Since 1.1.0 a run whose recording breaks off as it begins starts again by itself: Timegrapher
 stopped with an error, as it does when Windows' sound engine crashes (engine.py), in the run's
-first ten minutes (cli._starts_again says when, and how often). It starts from its first read
-whichever broke off, that read or the recorder after it (start_over), because its microphone is
-set in that read, and one that lost its power for a moment comes back with its automatic gain on.
-So the run time counts from the recording that stood, and is short by the minutes before it. A run
-that has recorded for longer ends with no result, as before: a recorder that stops with an error
-prints none, and what it heard is only in its sound.
+first ten minutes (cli._starts_again says when, and how often). One crash ends the runs of every
+stand, so each waits for its turn, and they start one after the other (opens_in). It starts from its
+first read whichever broke off, that read or the recorder after it (start_over), because its
+microphone is set in that read, and one that lost its power for a moment comes back with its
+automatic gain on. So the run time counts from the recording that stood, and is short by the minutes
+before it. A run that has recorded for longer ends with no result, as before: a recorder that stops
+with an error prints none, and what it heard is only in its sound.
 
 Each run's own folder is a clean Timegrapher session folder (FOLDER), outside
 Timegrapher's library. The bridge's files sit beside it, in FOLDER.bridge:
@@ -135,7 +136,7 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, live, timegrapher, trend
+from . import config, engine, live, timegrapher, trend
 from .reading import _dig, clipped_share, clipped_share_of_take, number, software_text
 
 log = logging.getLogger("bench_bridge")       # the bridge's one log (cli.py sets it up)
@@ -275,8 +276,20 @@ def still_to_write(settings: config.Settings) -> int:
 def busy(run: "Run") -> bool:
     """Whether a run still holds its station, its room and its folder: its process
     runs, or it is at its first read (0.9.0), which a round later, once the read has
-    ended, becomes a recorder (or a test failed for want of a rate)."""
-    return running(run) or run.first_reading
+    ended, becomes a recorder (or a test failed for want of a rate), or it waits to
+    start again (1.1.0)."""
+    return running(run) or run.first_reading or run.id in start_again
+
+
+def opens_in() -> float:
+    """In how many seconds a microphone may be opened, for a test or a take (1.1.0: engine.opens_in). It
+    looks first whether the recording of a test has broken off since it was last asked: what ended that
+    one can have ended the others too, and they are seen to in the next round only."""
+    for rid, child in _children.items():
+        if rid not in _broken_off and child.poll() not in (None, 0):
+            _broken_off.add(rid)
+            engine.broke_off()
+    return engine.opens_in()
 
 
 def free_bytes(path: Path) -> int:
@@ -290,6 +303,8 @@ def free_bytes(path: Path) -> int:
 # ─────────────────────────── The process ───────────────────────────
 
 _children = {}       # run id -> Popen, for the recorders this process started
+_broken_off = set()  # the ones of them that ended with an error, once opens_in has seen it (1.1.0)
+start_again = set()  # the runs whose recording broke off and that wait for their turn to start again (1.1.0)
 
 if sys.platform == "win32":
     import ctypes
@@ -614,9 +629,11 @@ def finish(run: Run, state: str, *, result_refused: bool = False) -> None:
     run.result_refused = run.result_refused or result_refused
     run.ended_at = datetime.now(timezone.utc).isoformat()
     _children.pop(run.id, None)
+    _broken_off.discard(run.id)
     _unread.pop(run.id, None)
     _unread_said.discard(run.id)
     _again.pop(run.id, None)
+    start_again.discard(run.id)
     _forget_trend(run.id)                 # 0.9.1: not read again, and not held in memory
     if not keep(run):
         _ended[run.id] = (run.state, run.ended_at, run.result_refused)
@@ -778,7 +795,7 @@ def begin_recording(settings: config.Settings, cmd: list, run: Run) -> int:
     or when the recorder's state could not be written (the recorder is then ended);
     ListenAgain when it is to listen once more before anything is held (1.1.0: settled); and
     NotYet when the read's document is there but cannot be read this instant, or while its sound
-    is read again (1.1.0: _surest)."""
+    is read again (1.1.0: _surest), or another microphone was opened a moment ago (1.1.0: opens_in)."""
     station = station_for(settings, run.station)
     try:
         document = _first_document(run)
@@ -790,6 +807,8 @@ def begin_recording(settings: config.Settings, cmd: list, run: Run) -> int:
                            "the first read heard nothing.", "microphone_missing") from None
         raise
     document, sure = _surest(cmd, run, document)              # 1.1.0
+    if opens_in():                           # from here on everything is done once, and what comes opens it
+        raise NotYet("another microphone was opened a moment ago")
     run.first_clipped = clipped_share_of_take(document)       # 0.9.9: kept with the state below
     if run.first_clipped is not None:
         log.warning("run %s: its first read's sound clipped on %.0f%% of beats", run.id,
@@ -1123,9 +1142,12 @@ def _input(station: dict, audio_file: str) -> list:
 def _launch(run: Run, cmd: list, args: list, out_name: str, err_name: str) -> None:
     """Start a run's Timegrapher process (its first read, or its recorder) as its own
     process, its output in the run's files, and keep its id and when it was made."""
+    if not run.audio_file:
+        engine.opens()
     with open(run.bridge_dir / out_name, "wb") as out, open(run.bridge_dir / err_name, "wb") as err:
         child = _spawn([*cmd, *args], out, err)
     _children[run.id] = child
+    _broken_off.discard(run.id)
     run.pid = child.pid
     run.created = process_created(child.pid)
 

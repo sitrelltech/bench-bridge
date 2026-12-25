@@ -1019,6 +1019,33 @@ class TestAPowerReserveTest(InATake, PowerReserveCase):
         self.assertIn(code, (0, 130), text)
         self.assertEqual((sharing, len(starts)), ([0] * 5, 1), text)
 
+    def test_a_first_read_that_was_set_waits_for_its_turn_to_start_again(self):
+        # 1.1.0: here another microphone is opened just then, until its 45 seconds are over and a while longer.
+        again, opens_in, waited, starts = runs.first_read_again, runs.opens_in, [], []
+
+        def another_was() -> float:
+            if not starts and support.RUN_ID in cli._being_set and cli._being_set[support.RUN_ID].changed:
+                waited.append(runs._children[support.RUN_ID].poll() is None)
+                if waited.count(False) < 5:
+                    return 1.0
+            return opens_in()
+
+        with mock.patch.object(runs, "opens_in", another_was), \
+                mock.patch.object(runs, "first_read_again", lambda *a: (starts.append(len(waited)), again(*a))[1]):
+            code, text = self.run_until(lambda: bool(self.server.results))
+        self.assertIn(code, (0, 130), text)
+        self.assertEqual((starts, waited.count(False)), ([len(waited)], 5), text)
+        self.assertIn(True, waited)
+        self.assertEqual((len(self.first_reads()), len(self.records())), (2, 1))
+
+    def test_one_that_broke_off_is_none_of_the_times_its_microphone_may_ask_for(self):
+        # 1.1.0: each broke off in its first second, and the microphone is set in the one that did not.
+        self.bench.breaks_off(takes=gain.AGAIN_AT_MOST + 1)
+        code, text = self.run_until(lambda: bool(self.server.results or self.server.failed))
+        self.assertEqual((list(self.server.results), self.server.failed), ([support.RUN_ID], []), text)
+        self.assertEqual((self.level(), self.bench.microphone("mic_a")["automatic"]), (-4.0, False))
+        self.assertEqual(len(self.first_reads()), gain.AGAIN_AT_MOST + 3)          # one was set, and one stood
+
     def test_a_first_read_that_cannot_start_again_fails_the_test(self):
         with mock.patch.object(runs, "first_read_again", side_effect=runs.RunError("No room.", "disk_full")):
             _, text = self.run_until(lambda: bool(self.server.failed))

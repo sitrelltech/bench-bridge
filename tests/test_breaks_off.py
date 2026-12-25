@@ -14,7 +14,9 @@ What these hold:
   * a Power Reserve Test whose first read or whose recorder broke off starts over from its first read,
     where its microphone is set, and only in the test's first ten minutes: a test that has recorded
     longer ends with no result, and one that broke off while the computer was off is let be;
-  * one crash ends every recording on the computer, and each starts again;
+  * one crash ends every recording on the computer, and each starts again, one after the other: no
+    reading or test opens a microphone within five seconds of another, or within ten of a recording
+    that broke off. Four that started again together crashed the engine again each time;
   * where Windows' log shows a crash of its sound engine at that moment, that is said, at the bench
     and (as `sound_crashed`, to a server that knows it) in the shop. The log is asked only then, and
     nothing of it but the times is kept, said or sent.
@@ -33,9 +35,9 @@ from bench_bridge import cli, config, engine, gain, runs, timegrapher, trend
 from test_power_reserve import PowerReserveCase
 from test_run import RunCase
 
-AGAIN = "The recording broke off. The 80 seconds start again."
-AGAIN_CRASHED = "Windows' sound crashed, which ended the recording. The 80 seconds start again."
-OVER = "The test starts over, with its first 45 seconds."
+AGAIN = "The recording broke off. The 80 seconds start again in a moment."
+AGAIN_CRASHED = "Windows' sound crashed, which ended the recording. The 80 seconds start again in a moment."
+OVER = "The test starts over in a moment, with its first 45 seconds."
 
 
 class TestATakeThatBreaksOff(RunCase):
@@ -61,9 +63,10 @@ class TestATakeThatBreaksOff(RunCase):
         self.assertEqual(there, ["2026-11-13T15-00-00_DU"])             # the take that stood, alone
         self.assertIn("         " + AGAIN, text)
         self.assertNotIn("Windows'", text)
-        # The server heard from the bench while nothing listened, so it went on waiting for it.
-        self.assertEqual([wait for wait in self.bench.pauses if wait == 1.0], [1.0, 1.0])
-        self.assertGreaterEqual(len(self.server.progress), 2)
+        # The server heard from the bench every second while nothing listened, so it went on waiting for it.
+        waited = self.bench.pauses.count(1.0)
+        self.assertIn(waited, range(7, 11))                              # ten, by a clock that also really runs
+        self.assertGreaterEqual(len(self.server.progress), waited)
         self.assertIn("a take broke off (1)", self.bench.log_text())
 
     def test_a_crash_of_windows_sound_is_said_and_an_older_one_is_not_blamed(self):
@@ -122,7 +125,7 @@ class TestATakeThatBreaksOff(RunCase):
         self.assertEqual(len(self.posted()), 1)
 
 
-class TestATestThatBreaksOff(PowerReserveCase):
+class ATestThatBreaksOff(PowerReserveCase):
     def setUp(self):
         super().setUp()
         self.server.takes_microphones = True
@@ -144,7 +147,12 @@ class TestATestThatBreaksOff(PowerReserveCase):
         cli._handed_state.clear()
         cli._being_set.clear()
         runs._children.clear()
+        runs._broken_off.clear()
+        runs.start_again.clear()
+        engine._not_before = 0.0
 
+
+class TestATestThatBreaksOff(ATestThatBreaksOff):
     def test_its_first_read_starts_again_and_then_its_recorder_starts(self):
         self.bench.breaks_off(takes=2)
         self.begin()
@@ -152,7 +160,7 @@ class TestATestThatBreaksOff(PowerReserveCase):
         self.assertEqual((list(self.server.results), self.server.failed), ([support.RUN_ID], []), text)
         self.assertEqual((len(self.first_reads()), len(self.records())), (3, 1))
         self.assertEqual(len({json.dumps(argv) for argv in self.first_reads()}), 1)
-        self.assertEqual(text.count("The recording broke off. The first 45 seconds start again."), 2)
+        self.assertEqual(text.count("The recording broke off. The first 45 seconds start again in a moment."), 2)
         run = self.states()[support.RUN_ID]
         self.assertEqual((run.broke_off, run.state), (2, "posted"))
         # The first read that stood is alone in its folder, as one that never broke off is.
@@ -230,25 +238,10 @@ class TestATestThatBreaksOff(PowerReserveCase):
         code, text = self.run_until(self.over)
         self.assertEqual((list(self.server.results), self.server.failed), ([support.RUN_ID], []), text)
         crashed = "Windows' sound crashed, which ended the recording."
-        self.assertIn(f"{crashed} The first 45 seconds start again.", text)
+        self.assertIn(f"{crashed} The first 45 seconds start again in a moment.", text)
         self.assertIn(f"{crashed} {OVER}", text)
         for what in ("its first read", "its recorder"):
             self.assertIn(f"{what} ended (exit 1) as Windows' sound engine crashed: error: ", self.bench.log_text())
-
-    def test_two_stands_whose_recordings_one_crash_ended_both_start_again(self):
-        settings = config.load_settings()
-        settings.stations = [{"key": key, "name": name, "device": device, "position": "DU"} for key, name, device in
-                             (("stand-1", "Stand 1", "mic-default"), ("stand-2", "Stand 2", "mic-two"))]
-        config.save_settings(settings.check())
-        os.environ["FAKE_TG_PR_S"] = "1.0"
-        self.bench.breaks_off(recorders=2)
-        other = "99999999-9999-4999-8999-999999999999"
-        self.begin()
-        self.begin(id=other, reading_key="a" * 8 + "-1111-4111-8111-" + "b" * 12, station="stand-2")
-        code, text = self.run_until(lambda: len(self.server.results) == 2 or bool(self.server.failed))
-        self.assertEqual((set(self.server.results), self.server.failed), ({support.RUN_ID, other}, []), text)
-        self.assertEqual({rid: run.broke_off for rid, run in self.states().items()}, {support.RUN_ID: 1, other: 1})
-        self.assertEqual(len(self.records()), 4)
 
     def test_five_times_in_all(self):
         self.bench.breaks_off(takes=2, recorders=100)
@@ -321,7 +314,10 @@ class TestATestThatBreaksOff(PowerReserveCase):
         ends = time.monotonic() + 20
         while runs.running(run) and time.monotonic() < ends:
             time.sleep(0.02)
-        code, text = self.run_until(self.over)
+        opened, opens, began = [], engine.opens, engine._clock()
+        with mock.patch.object(engine, "opens", lambda: (opened.append(engine._clock() - began), opens())):
+            code, text = self.run_until(self.over)
+        self.assertGreaterEqual(opened[0], engine.CALM_S)                # as for one it was running itself
         self.assertEqual((list(self.server.results), self.server.failed), ([support.RUN_ID], []), text)
         self.assertEqual((len(self.first_reads()), len(self.records())), (2, 2))
         self.assertIn("its recorder ended: error: recording failed", self.bench.log_text())      # by no exit code
@@ -406,6 +402,183 @@ class TestATestThatBreaksOff(PowerReserveCase):
         self.assertEqual(runs.last_words(run), (1000.0, "error: it  [31mfailed  at 3"))
         path.write_bytes(b"x" * 5000 + b"\xff\xfe")
         self.assertEqual(len(runs.last_words(run)[1]), 200)
+
+
+class SoundEngine:
+    """Windows' sound engine as four stands met it. A crash ends every recording on the computer, and one
+    comes when a microphone is opened within TOO_SOON_S of another or of a crash, or when `crashes`,
+    given the recordings that run then, says so."""
+
+    TOO_SOON_S = 4.0
+
+    def __init__(self, crashes=lambda recordings: False):
+        self.crashes, self.start = crashes, runs._spawn
+        self.opened, self.crashed, self.recordings = [], [], []          # when, by the bridge's clock
+
+    def spawn(self, argv, out, err):
+        child = self.start(argv, out, err)
+        now, before = engine._clock(), self.opened[-1:] + self.crashed[-1:]
+        self.opened.append(now)
+        self.recordings = [one for one in self.recordings if one[0].poll() is None] + [(child, argv, err.name)]
+        if before and now - max(before) < self.TOO_SOON_S or self.crashes([argv for _, argv, _ in self.recordings]):
+            self.crashed.append(now)
+            for one, _, words in self.recordings:
+                one.kill()
+                one.wait()
+                Path(words).write_text("error: recording failed: OS Error -2004287484\n", "ascii")
+        return child
+
+
+class TestTheirTurns(ATestThatBreaksOff):
+    """One microphone is opened at a time, and none for a moment after a recording broke off."""
+
+    def stands(self, count) -> list:
+        """So many stands, and a test begun on each: the tests' ids."""
+        settings = config.load_settings()
+        settings.stations = [{"key": f"stand-{n}", "name": f"Stand {n}", "device": f"mic-{n}", "position": "DU"}
+                             for n in range(1, count + 1)]
+        config.save_settings(settings.check())
+        ids = [f"{n}" * 8 + "-9999-4999-8999-999999999999" for n in range(1, count + 1)]
+        for n, rid in enumerate(ids, 1):
+            self.begin(id=rid, reading_key="run-" + f"{n}" * 32, station=f"stand-{n}")
+        listed = mock.patch.object(timegrapher, "microphone_missing", return_value=False)
+        listed.start()
+        self.addCleanup(listed.stop)
+        return ids
+
+    def recording(self) -> list:
+        """The tests whose recorder runs now."""
+        return [run.id for run in self.states().values() if run.phase == runs.RECORDING and runs.running(run)]
+
+    def apart(self, opened, crashed=()) -> None:
+        """Each was opened five seconds after the one before it, or later, and ten after a crash."""
+        between = [later - earlier for earlier, later in zip(opened, opened[1:])]
+        self.assertGreaterEqual(min(between), engine.APART_S, opened)
+        for crash in crashed:
+            self.assertGreaterEqual(min(when for when in opened if when > crash) - crash, engine.CALM_S, opened)
+
+    def test_four_that_one_crash_ended_start_again_one_after_the_other(self):
+        """Two seconds after the crash all four started again at once, which crashed it again, and so on
+        until each had used up its tries."""
+        self.bench.scenario("slow", slow_s=1.5)
+        self.bench.sound_crashed(1.0)
+        os.environ["FAKE_TG_PR_S"] = "60"
+
+        def once(recordings) -> bool:                                    # as the fourth stand's is opened
+            return len(recordings) == 4 and not sound.crashed
+
+        sound, ids = SoundEngine(once), self.stands(4)
+        with mock.patch.object(runs, "_spawn", sound.spawn):
+            code, text = self.run_until(lambda: len(self.recording()) == 4 or bool(self.server.failed), 3000)
+        self.assertEqual((sorted(self.recording()), self.server.failed), (ids, []), text)
+        self.assertEqual(len(sound.crashed), 1, text)
+        self.assertEqual({run.id: run.broke_off for run in self.states().values()}, dict.fromkeys(ids, 1))
+        self.apart(sound.opened, sound.crashed)
+        self.assertEqual(text.count("Windows' sound crashed, which ended the recording. The "), 4)
+        self.assertEqual((runs.start_again, runs._broken_off), (set(), set()))
+        self.assertNotIn(False, self.awake_calls[self.awake_calls.index(True):-1])      # until the bridge stops
+
+    def test_a_check_and_a_test_begun_together_open_theirs_one_after_the_other(self):
+        opened, opens = [], engine.opens
+        self.stands(1)
+        self.server.queue.append(support.a_request())
+        with mock.patch.object(engine, "opens", lambda: (opened.append(engine._clock()), opens())):
+            code, text = self.run_until(lambda: bool(self.server.results and self.server.readings))
+        self.assertEqual((len(self.server.results), len(self.server.readings), self.server.failed), (1, 1, []), text)
+        self.assertEqual(len(opened), 3)                                 # the first read, the check, the recorder
+        self.apart(opened)
+
+    def test_a_check_that_staff_cancel_as_it_waits_opens_no_microphone(self):
+        self.stands(1)
+        self.server.queue.append(support.a_request())
+        self.server.cancel_after = 1
+        code, text = self.run_until(lambda: bool(self.server.results))
+        self.assertEqual((len(self.server.results), self.server.readings, self.server.failed), (1, {}, []), text)
+        self.assertEqual((len(self.first_reads()), len(self.records())), (1, 1))          # both of the test
+        self.assertIn("Cancelled from the shop's server. Nothing was read.", text)
+
+    def test_one_that_staff_abandon_as_it_waits_opens_no_microphone_again(self):
+        self.bench.breaks_off(takes=1)
+        waits, (rid,) = cli._waits_its_turn, self.stands(1)
+
+        def abandoned(run, crashed):
+            self.server.abandoned.add(run.id)
+            return waits(run, crashed)
+
+        with mock.patch.object(cli, "_waits_its_turn", abandoned):
+            code, text = self.run_until(lambda: any(not run.active for run in self.states().values()))
+        self.assertEqual((self.states()[rid].state, self.server.failed), ("abandoned", []), text)
+        self.assertEqual((len(self.first_reads()), self.records(), runs.start_again), (1, [], set()))
+
+    def test_another_begun_on_its_stand_meanwhile_finds_it_over(self):
+        """Staff abandon it as it waits, and start another there at once."""
+        self.bench.breaks_off(takes=1)
+        waits, start, stood = cli._waits_its_turn, runs.start, []
+        first, other = *self.stands(1), "99999999-9999-4999-8999-999999999999"
+
+        def abandoned(run, crashed):
+            self.server.abandoned.add(run.id)
+            self.begin(id=other, reading_key="run-" + "9" * 32)
+            return waits(run, crashed)
+
+        def starts(settings, cmd, asked, **how):
+            stood.append([run.state for run in self.states().values()])
+            return start(settings, cmd, asked, **how)
+
+        with mock.patch.object(cli, "_waits_its_turn", abandoned), mock.patch.object(runs, "start", starts):
+            code, text = self.run_until(self.over)
+        self.assertEqual((list(self.server.results), self.server.failed), ([other], []), text)
+        self.assertEqual((stood, len(self.first_reads())), ([[], ["abandoned"]], 2), text)
+
+    def test_the_computer_is_kept_awake_for_one_that_waits_as_another_is_abandoned(self):
+        self.bench.breaks_off(takes=1)
+        self.bench.scenario("slow", slow_s=2)
+        start, (first, second) = runs.start, self.stands(2)
+
+        def starts(settings, cmd, asked, **how):
+            if asked["id"] == second:                                    # as soon as it listens
+                self.server.abandoned.add(second)
+            return start(settings, cmd, asked, **how)
+
+        with mock.patch.object(runs, "start", starts):
+            code, text = self.run_until(self.over)
+        self.assertEqual((list(self.server.results), self.states()[second].state), ([first], "abandoned"), text)
+        self.assertLess(text.index("ended from the shop's server"), text.index("bph found in the first"))
+        self.assertNotIn(False, self.awake_calls[self.awake_calls.index(True):-1])
+
+    def test_a_recording_played_back_opens_none_and_waits_for_none(self):
+        self.stands(2)
+        self.server.queue.append(support.a_request())
+        code, text = self.run_until(lambda: len(self.server.results) == 2 and bool(self.server.readings),
+                                    600, "--file", "some.wav")
+        self.assertEqual((len(self.server.results), len(self.server.readings), self.server.failed), (2, 1, []), text)
+        self.assertEqual((engine._not_before, self.bench.pauses.count(1.0)), (0.0, 0))
+
+    def test_one_that_waits_holds_its_stand_and_its_room(self):
+        run = runs.Run(id="one", reading_key="k", station="stand-1", position="DU", phase=runs.RECORDING,
+                       folder=str(self.bench.root / "a"))
+        self.assertFalse(runs.busy(run))                                 # its process is over
+        runs.start_again.add(run.id)
+        self.assertTrue(runs.busy(run))
+
+    def test_what_has_just_broken_off_is_seen_before_another_is_opened(self):
+        self.assertEqual(runs.opens_in(), 0)
+        ended = {"one": None}
+        runs._children.update(one=mock.Mock(poll=lambda: ended["one"]), two=mock.Mock(poll=lambda: 0))
+        self.assertEqual(runs.opens_in(), 0)                             # one records, and one is done
+        ended["one"] = 1
+        self.assertAlmostEqual(runs.opens_in(), engine.CALM_S, delta=1)
+        self.bench.pauses.append(engine.CALM_S)
+        self.assertEqual(runs.opens_in(), 0)                             # it is seen once
+        runs._children.clear()
+
+    def test_the_last_of_two_waits_is_the_one_that_counts(self):
+        engine.broke_off()
+        engine.opens()
+        self.assertAlmostEqual(engine.opens_in(), engine.CALM_S, delta=1)
+        self.bench.pauses.append(engine.CALM_S - 1)
+        engine.opens()
+        self.assertAlmostEqual(engine.opens_in(), engine.APART_S, delta=1)
 
 
 class TestWindowsOwnWord(unittest.TestCase):

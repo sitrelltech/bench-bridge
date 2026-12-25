@@ -11,11 +11,17 @@ a Power Reserve Test ends with no result. Windows starts the engine again by its
 recorded from then on is whole. On one computer with such an addition it crashed at about one
 opening of a microphone in fifteen, and each recording ended within three seconds of it.
 
-What broke off is started again by cli.py, whatever broke it off. This module only knows whether
-it was the engine. Windows writes each crash of a program to its Application log, which any user
-of the computer may read, and the program that reads it comes with Windows (wevtutil). It is
-asked once something broke off, and as `run` starts, never by the clock. Where the log cannot be
-read nothing is known of a crash, and nothing else changes.
+What broke off is started again by cli.py, whatever broke it off. This module knows whether it was
+the engine. Windows writes each crash of a program to its Application log, which any user of the
+computer may read, and the program that reads it comes with Windows (wevtutil). It is asked once
+something broke off, and as `run` starts, never by the clock. Where the log cannot be read nothing
+is known of a crash, and nothing else changes.
+
+And it knows when the next microphone may be opened. A crash ends the recordings of every stand, and
+each of them is to start again. Four tests that did so together, two seconds after a crash, crashed
+the engine again, and then every two seconds until each had used up its tries; one that started again
+alone went well. So for a reading or a test, and on whichever stand, this bridge opens one microphone
+at a time (APART_S), and none for a moment after a recording broke off (CALM_S).
 """
 
 import json
@@ -42,6 +48,11 @@ _CRASHES = ("*[System[Provider[@Name='Application Error'] and (EventID=1000) and
 _WHEN_RE = re.compile(r"<TimeCreated SystemTime=['\"](\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)")
 
 _known = []                 # when it crashed (time.time()), as the log said when it was last asked
+
+APART_S = 5.0               # from one opening to the next: a crash that the first one brings shows within three
+CALM_S = 10.0               # from a recording that broke off: others that record open theirs again meanwhile
+_clock = time.monotonic     # tests replace it
+_not_before = 0.0           # when the next one may be opened, by that clock
 
 
 def _program() -> list:
@@ -86,6 +97,26 @@ def known() -> list:
     """The same, as the log had it when it was last asked."""
     since = time.time() - KEPT_S
     return [when for when in _known if when >= since]
+
+
+def _wait_for(seconds: float) -> None:
+    global _not_before
+    _not_before = max(_not_before, _clock() + seconds)
+
+
+def opens() -> None:
+    """The bridge opens a microphone now."""
+    _wait_for(APART_S)
+
+
+def broke_off() -> None:
+    """A recording was found to have broken off."""
+    _wait_for(CALM_S)
+
+
+def opens_in() -> float:
+    """In how many seconds the bridge may open the next microphone: 0 where it may now."""
+    return max(0.0, _not_before - _clock())
 
 
 def ended_it(ended: float) -> bool:

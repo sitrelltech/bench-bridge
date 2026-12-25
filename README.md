@@ -486,23 +486,29 @@ was in the add-on itself.
 
 Since 1.1.0 the bridge starts again what broke off:
 
-- **A reading** (Read from Bench, or by hand) is taken again after about two seconds, three times
+- **A reading** (Read from Bench, or by hand) is taken again after about ten seconds, three times
   at most. The 80 seconds start from the beginning, and only the take that ran to its end is read.
   The server goes on hearing from the bench, and a request cancelled meanwhile is called off.
 - **A Power Reserve Test** starts over in its first ten minutes, from the 45 seconds in which its
   microphone is set, five times at most. Its run time counts from the recording that stood, so it
   is short by those minutes. A test that has recorded for longer ends with no result: Timegrapher
   prints none for a recording that ended with an error. Its sound stays in the test's folder.
+- **One after the other.** A crash ends the tests on every stand. Four that started again at the
+  same moment, two seconds after one, crashed the engine again, and so on until each had used up
+  its five times. So after a recording broke off the bridge opens no microphone for ten seconds, in
+  which other programs open theirs again, and then one at a time, five seconds apart. It always
+  keeps those five seconds between two readings or tests: of two tests started together the second
+  begins a few seconds after the first. Only `stations`, by hand, listens to all of them at once.
 - **Not started again** is what would only fail again: a microphone that is not there (said as
   `microphone_missing`), a command line Timegrapher does not take, a recording played in place of
   the microphone (`--file`); nor a test staff were stopping.
 
 The window says each time what happened: "Windows' sound crashed, which ended the recording. The
-80 seconds start again." Windows notes such a crash in its own log (Event Viewer, Windows Logs,
-Application: an Application Error naming `audiodg.exe`), and the bridge asks that log for the times
-of the last day when a recording has broken off, and for nothing else in it. Where no crash is there
-it says "The recording broke off." A server that knows the word is told `sound_crashed` when the
-last try failed too; one from before it, `timegrapher_failed`.
+80 seconds start again in a moment." Windows notes such a crash in its own log (Event Viewer,
+Windows Logs, Application: an Application Error naming `audiodg.exe`), and the bridge asks that log
+for the times of the last day when a recording has broken off, and for nothing else in it. Where no
+crash is there it says "The recording broke off." A server that knows the word is told
+`sound_crashed` when the last try failed too; one from before it, `timegrapher_failed`.
 
 ## What the server is told of the microphones
 

@@ -45,6 +45,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import engine
 from .config import MAX_LIFT, MAX_SECONDS, MIN_LIFT, MIN_SECONDS, POSITIONS
 
 EXE_NAMES = ("timegrapher.exe", "timegrapher")
@@ -304,6 +305,8 @@ def record(cmd: list, folder: Path, *, position: str, seconds: int, device: str 
         args += ["--bph", str(bph)]
     if lift is not None:
         args += ["--lift", lift_words(lift)]
+    if not audio_file:
+        engine.opens()
     try:
         return _run(cmd, args, timeout=seconds + 180 if timeout is None else timeout, watch=watch, quiet=quiet,
                     behind=behind)

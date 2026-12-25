@@ -18,6 +18,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -353,11 +354,13 @@ class Bench:
             "FAKE_CRASHES", "BENCH_BRIDGE_CRASH_LOG_CMD")
 
     def __enter__(self):
-        from bench_bridge import cli, timegrapher
+        from bench_bridge import cli, engine, timegrapher
         self._interactive, self._ask = cli._interactive, cli._ask
         cli._interactive = lambda: False        # never wait for someone to type
         self._pause, self.pauses = cli._pause, []
-        cli._pause = self.pauses.append         # a waiting loop takes no time; the waits are kept
+        cli._pause = self.pauses.append         # a waiting loop takes no time; the waits are kept,
+        self._clock = engine._clock             # and count for the turns at opening a microphone (1.1.0)
+        engine._clock = lambda: time.monotonic() + sum(self.pauses)
         self._watch_every = timegrapher.WATCH_EVERY_S
         self._saved = {k: os.environ.get(k) for k in self.KEYS}
         os.environ["BENCH_BRIDGE_QUIET"] = "1"
@@ -388,16 +391,17 @@ class Bench:
     @staticmethod
     def _forget_the_sound() -> None:
         """What the bridge knows of this computer's microphones and of its sound engine (1.1.0)."""
-        from bench_bridge import engine, microphones
-        for kept in (engine._known, microphones._known, microphones._said):
+        from bench_bridge import engine, microphones, runs
+        for kept in (engine._known, microphones._known, microphones._said, runs.start_again, runs._broken_off):
             kept.clear()
+        engine._not_before = 0.0
         microphones.forget_told()
 
     def __exit__(self, *exc):
         import logging
-        from bench_bridge import cli, timegrapher
+        from bench_bridge import cli, engine, timegrapher
         cli._interactive, cli._ask = self._interactive, self._ask
-        cli._pause = self._pause
+        cli._pause, engine._clock = self._pause, self._clock
         while cli._being_set:                   # a bridge that ended takes these with it
             cli._being_set.popitem()[1].finish(True)
         timegrapher.WATCH_EVERY_S = self._watch_every

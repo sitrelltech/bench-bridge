@@ -136,9 +136,10 @@ class PowerReserveCase(unittest.TestCase):
             runs.end(run)
         runs._children.clear()
 
-    def _pause(self, _seconds):
+    def _pause(self, seconds):
         if self.stop_when():
             raise KeyboardInterrupt
+        self.bench.pauses.append(seconds)
         time.sleep(0.05)
 
     def run_until(self, done, polls=600, *extra):
@@ -1043,6 +1044,7 @@ class TestStopByHand(PowerReserveCase):
         deadline = time.monotonic() + 20
         while runs.running(run) and time.monotonic() < deadline:
             time.sleep(0.05)
+        self.bench.pauses.append(5.0)                    # 1.1.0: one microphone is opened at a time
         self.assertEqual(runs.begin_recording(settings, cmd, run), 28800)
         deadline = time.monotonic() + 20                 # until it records (its live file is there)
         while not (run.bridge_dir / runs.LIVE_FILE).is_file() and time.monotonic() < deadline:
