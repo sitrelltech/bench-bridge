@@ -79,6 +79,23 @@ class TestATakeThatBreaksOff(RunCase):
         self.assertEqual(self.bench.log_text().count("a take broke off as Windows' sound engine crashed (1)"), 1)
         self.assertEqual(self.server.failed, [])
 
+    def test_the_log_is_asked_once_the_crash_is_written_there(self):
+        """That is a moment after the recording ended: asked at once, the log knows of none."""
+        self.bench.breaks_off(takes=1)
+        ended, broke_off = [], engine.broke_off
+
+        def breaks_off():
+            ended.append(engine._clock())
+            broke_off()
+
+        def says():                                                      # from two seconds on, by the bridge's clock
+            return [time.time()] if ended and engine._clock() - ended[0] > 1.9 else []
+
+        with mock.patch.object(engine, "broke_off", breaks_off), mock.patch.object(engine, "_ask_log", says):
+            text = self.ask()
+        self.assertEqual((len(ended), len(self.posted())), (1, 1), text)
+        self.assertIn(AGAIN_CRASHED, text)
+
     def test_it_is_taken_four_times_at_most(self):
         self.bench.breaks_off(takes=100)
         text = self.ask()
@@ -544,6 +561,14 @@ class TestTheirTurns(ATestThatBreaksOff):
             code, text = self.run_until(self.over)
         self.assertEqual((list(self.server.results), self.states()[second].state), ([first], "abandoned"), text)
         self.assertLess(text.index("ended from the shop's server"), text.index("bph found in the first"))
+        self.assertNotIn(False, self.awake_calls[self.awake_calls.index(True):-1])
+
+    def test_the_computer_is_kept_awake_for_the_only_one_as_its_recorder_breaks_off(self):
+        """Nothing else records in that round, so what waits has to count for it."""
+        self.bench.breaks_off(recorders=1)
+        (rid,) = self.stands(1)
+        code, text = self.run_until(self.over)
+        self.assertEqual((list(self.server.results), len(self.records())), ([rid], 2), text)
         self.assertNotIn(False, self.awake_calls[self.awake_calls.index(True):-1])
 
     def test_a_recording_played_back_opens_none_and_waits_for_none(self):
