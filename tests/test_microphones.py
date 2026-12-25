@@ -317,6 +317,16 @@ class TestTheLookItself(unittest.TestCase):
         with mock.patch.object(winmic, "_stand", stand), mock.patch.object(winmic, "_automatic_gain"):
             return winmic._look(windows, "an id")
 
+    def test_an_error_or_an_answer_for_fewer_than_were_asked_says_nothing_of_any(self):
+        there, other = {"state": "ready", "level_db": 0.0}, "the program that asks Windows answered something else"
+        for answer, words in (({"microphones": [there]}, other), ({"microphones": [there, "ready"]}, other), ({}, other),
+                              ({"error": "Windows answered 0x80070005", "microphones": [there, there]},
+                               "Windows answered 0x80070005")):
+            with self.subTest(answer=answer), mock.patch.object(gain, "_ask_windows", lambda *_: answer):
+                with self.assertRaises(gain.ControlError) as no:
+                    gain.look([A, B])
+                self.assertEqual(str(no.exception), words)
+
     def test_windows_words_for_how_a_microphone_stands(self):
         for state, expected in ((1, {"state": "ready", "level_db": 1.0}), (2, {"state": "disabled"}),
                                 (4, {"state": "missing"}), (8, {"state": "missing"}), (3, {"state": "unknown"})):
