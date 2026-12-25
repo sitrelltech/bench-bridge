@@ -314,14 +314,17 @@ class TestTheBestOfOneSound(unittest.TestCase):
                  whole(18000, amplitude_deg=137.0), True, [(36000, 10), (27000, 10), (27000, 20)]),
                 ([NO_WATCH, NO_WATCH, whole(18000)], [whole(36000, beats_found=110)] * 2 + [NO_WATCH],
                  whole(18000), True, [(36000, 10), (36000, 20), (27000, 10)]),
-                ([whole(14400)], [NO_WATCH, whole(21600), NO_WATCH, whole(32400, beats_found=100), NO_WATCH],
-                 whole(21600), True, [(28800, 10), (21600, 10), (43200, 10), (32400, 10), (32400, 20)]),
                 # Unless nearly all of a faster one's are there.
                 ([whole(18000)], [whole(36000, beats_found=110), doubtful(36000), NO_WATCH], doubtful(36000), True,
                  [(36000, 10), (36000, 20), (54000, 10)]),
                 # Nor is a slower one taken at it, however wide it swings.
                 ([whole(14400)], [some, NO_WATCH, NO_WATCH], whole(14400), None,
                  [(28800, 10), (28800, 20), (21600, 10)]),
+                # Nor one that a look found: asked for two thirds of its rate, a watch that swings little is
+                # measured whole at it, a 36,000 one of 150 degrees at 24,000 with 224.
+                ([whole(12000)], [whole(24000, amplitude_deg=224.0), NO_WATCH, whole(36000, beats_found=130),
+                                  NO_WATCH], whole(24000, amplitude_deg=224.0), None,
+                 [(24000, 10), (48000, 10), (36000, 10), (36000, 20)]),
                 ([doubtful(18000)] * 3, [doubtful(36000, beats_found=127), NO_WATCH, NO_WATCH], doubtful(18000),
                  None, [(36000, 10), (36000, 20), (27000, 10)]),
                 # The other faster one can still be the watch's.
@@ -384,15 +387,15 @@ class TestTheBestOfOneSound(unittest.TestCase):
                                      (whole(14400), [gone], whole(14400)),
                                      (doubtful(14400), [doubtful(14400), whole(14400), NO_WATCH, gone], whole(14400)),
                                      (whole(14400), [whole(beats_found=105), gone], whole(14400)),
+                                     (whole(14400), [WHOLE, gone], WHOLE),
                                      (doubtful(12000), [doubtful(12000), doubtful(12000), doubtful(24000), NO_WATCH,
                                                         gone], doubtful(24000))):
             with self.subTest(first=first, answers=answers):
                 self.assertEqual(self.read_again(first, answers)[:2], (best, None))
-        # One measured whole at no slow rate is taken at its word all the same.
+        # One that Timegrapher itself measured whole at no slow rate is taken at its word all the same.
         for first, answers, best in ((whole(18000, amplitude_deg=137.0), [gone], whole(18000, amplitude_deg=137.0)),
                                      (whole(18000), [whole(36000, beats_found=110), gone], whole(18000)),
-                                     (NO_WATCH, [NO_WATCH, whole(18000), gone], whole(18000)),
-                                     (whole(14400), [WHOLE, gone], WHOLE)):
+                                     (NO_WATCH, [NO_WATCH, whole(18000), gone], whole(18000))):
             with self.subTest(first=first, answers=answers):
                 self.assertEqual(self.read_again(first, answers)[:2], (best, True))
 

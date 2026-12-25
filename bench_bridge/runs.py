@@ -943,8 +943,9 @@ def _read_again(cmd: list, run: Run, document: dict) -> tuple:
     read at twice the best rate and at one and a half times it. Beats that are really there are nearly all
     found, and give the same seconds a day. But they are at a half, a third and two thirds
     of a watch's rate too, so a rate found that way is looked on from in the same way, until none faster
-    is found: a 36,000 one was named 12,000, and has all the beats of 24,000. On Auto no watch was ever
-    measured whole at a wrong rate faster than SLOW_BPH, so that one is not looked into.
+    is found: a 36,000 one was named 12,000, and has all the beats of 24,000. On Auto no watch was measured
+    whole at a wrong rate faster than SLOW_BPH, but for 43,200 ones that swing little, and hardly any watch
+    beats that fast. So such a rate is not looked into.
 
     At a watch's own rate 98 of 100 beats and more are found. At a faster one a real watch was not heard at
     all, or with 60 of 100 at most, and plain ticks made up with noises between them had 85. But a knock at
@@ -953,10 +954,11 @@ def _read_again(cmd: list, run: Run, document: dict) -> tuple:
     there either this sound tells no rate. That goes for no faster rate than FASTEST_BPH: of the beats of
     50,400 bph, which hardly any watch has, a 25,200 one showed 81 of 100 with no noise at all.
 
-    Nor does it go for a watch that was measured whole at SLOW_BPH or more, which is taken at its word as
-    before 1.1.0. Noises left 65 to 84 of 100 beats of 36,000 bph to one that does beat at 18,000, as many
-    older ones do, and far fewer beat at 36,000 and are heard from one side alone. It does for a slower
-    one: 1.2.0 measured an 18,000 one whole at 12,000.
+    Nor does it go for a watch that Timegrapher itself, on Auto, measured whole at SLOW_BPH or more, which is
+    taken at its word as before 1.1.0. Noises left 65 to 84 of 100 beats of 36,000 bph to one that does beat
+    at 18,000, as many older ones do, and far fewer beat at 36,000 and are heard from one side alone. It does
+    for a slower one: 1.2.0 measured an 18,000 one whole at 12,000. And for a rate that a look found: read at
+    a half or at two thirds of its rate, a watch that swings little is measured whole there too.
 
     What is left is sure where the watch was measured whole. On some watches Timegrapher never finds an
     amplitude: there one rate from all three places, with the same seconds a day, is as good as another
@@ -967,7 +969,7 @@ def _read_again(cmd: list, run: Run, document: dict) -> tuple:
     AGAIN_WITHIN_S: what was still to be read could have shown a faster one. Only where no sound can be cut
     at all, as before 1.1.0, is every watch that was measured whole taken at its word."""
     folder, found, until = run.bridge_dir / AGAIN_DIR, [document], time.monotonic() + AGAIN_WITHIN_S
-    sounds, unclear = {}, False
+    sounds, unclear, shown = {}, False, False
 
     def read(from_s: int, bph: int | None = None) -> dict:
         name = f"from {from_s} s"
@@ -985,8 +987,8 @@ def _read_again(cmd: list, run: Run, document: dict) -> tuple:
         return not _rate_and_doubt(one)[1]
 
     def its_own(one: dict) -> bool:
-        """It measured the watch whole, and at no slow rate."""
-        return whole(one) and rate(one) >= SLOW_BPH
+        """Timegrapher named this rate, no slow one, and measured the watch whole at it: no look found it."""
+        return not shown and whole(one) and rate(one) >= SLOW_BPH
 
     def the_same(*ones) -> bool:
         """They give the same seconds a day, as the same beats do, and no more than a watch is out by."""
