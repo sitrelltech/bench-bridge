@@ -348,7 +348,8 @@ class Setting:
         self.device, self.folder, self.seconds = device, Path(folder), seconds
         self.microphone = microphone                         # as the person at the bench knows it: "Stand 1's microphone"
         self.until = min(SETTLE_S, seconds / 2)              # the last a change is made, by the take's own clock
-        self.takes = 0                                       # begun so far
+        self.takes = 0                                       # begun so far,
+        self.broken = 0                                      # and how many of them broke off (broke_off)
         self.how = "" if endpoint_of(device) else LEFT_ALONE
         self.again = False
         self.changed = False                                 # anything, since this take began, or it may have been
@@ -382,7 +383,7 @@ class Setting:
     def _ready(self) -> None:
         self.takes += 1
         self.how = LEFT_ALONE if not endpoint_of(self.device) else \
-            "" if self.takes <= AGAIN_AT_MOST else OFTEN_ENOUGH
+            "" if self.takes - self.broken <= AGAIN_AT_MOST else OFTEN_ENOUGH
         self.again, self.changed, self.trouble, self.began, self.was = False, False, "", None, None
         self.listens, self.peak, self.clips = 0, None, False
         self._stands, self._from = "", AFTER_S
@@ -398,6 +399,13 @@ class Setting:
             if self._thread.is_alive():
                 return True
         return self.changed
+
+    def broke_off(self) -> None:
+        """The take ended with an error, and another is to begin in its place (1.1.0): one more than its
+        microphone may ask for. What was changed stays so, and the next goes on from there."""
+        if self.stop():
+            log.info("%s; the take broke off", self.note())
+        self.broken += 1
 
     def finish(self, watch_heard: bool) -> "Setting":
         """The take that stands is over, or was called off. Nothing is changed from here on, but

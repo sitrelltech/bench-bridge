@@ -18,6 +18,7 @@ FAKE_TG_SCENARIO picks what the "watch" does:
     left_out  the report holds no reading
     nan       a figure that is not a number
     fail      the recorder stops with an error
+    usage     the recorder does not take its command line (exit 2, as Timegrapher's)
     garbage   the recorder prints something that is not JSON
     slow      a running watch, but the recorder takes FAKE_TG_SLOW_S seconds
               (default 3) of real time, as a real take does
@@ -38,6 +39,12 @@ with no document (as a recorder stopped early does); pr_fail stops with an error
 FAKE_TG_PR_ENDING, when set, is the ending its power-reserve document says, whatever
 it would say otherwise (stopped, by_hand, limit, stop_not_confirmed,
 recording_failed, input_failed, or any other code).
+
+FAKE_TG_BREAKS (1.1.0) is how many takes, from the first on, break off as the real one does when
+Windows' sound engine crashes: at second FAKE_TG_BREAK_S of the take (default 1) it stops with
+Timegrapher's own words for it, exit 1 and no document, its live file not `done` and its sound
+left as it was being written. FAKE_TG_PR_BREAKS is the same for Power Reserve runs' recorders,
+whose seconds run a hundred times faster than the clock. The count is kept beside the run log.
 
 FAKE_TG_ARGV_LOG, when set, names a file each run appends its arguments to (one
 JSON list per line), so a test can see exactly what Timegrapher was started with.
@@ -95,6 +102,7 @@ short clock log), and only the report on the FOLDER given to `record` applies
 the stored correction.
 """
 
+import contextlib
 import json
 import os
 import sys
@@ -114,6 +122,7 @@ SOFTWARE = {"name": "timegrapher", "version": VERSION, "git_hash": "fake000", "g
             "build_date": "2026-11-01", "os": "test", "arch": "test"}
 WITSCHI = {"DU": "CH", "DD": "CB", "CU": "3H", "CD": "9H", "CL": "6H", "CR": "12H"}
 HEARD_BPH = int(os.environ.get("FAKE_TG_HEARD_BPH", "21600"))
+BROKE_OFF = "error: recording failed: OS Error -2004287484 (FormatMessageW() returned error 317)\n"
 CLIPPED = float(os.environ.get("FAKE_TG_CLIPPED", "0"))
 PR_CLIPPED = float(os.environ.get("FAKE_TG_PR_CLIPPED", CLIPPED))
 
@@ -343,6 +352,21 @@ def _hours(scenario: str, recorded: float, bph: int) -> list:
     return hours
 
 
+def _breaks_off(which: str):
+    """The second this recording breaks off at, or None: the first so many do (FAKE_TG_BREAKS for
+    takes, FAKE_TG_PR_BREAKS for Power Reserve runs' recorders)."""
+    left = int(os.environ.get(which, "0"))
+    if not left:
+        return None
+    with _alone(os.environ["FAKE_TG_ARGV_LOG"]):
+        count = Path(f"{os.environ['FAKE_TG_ARGV_LOG']}.{which}")
+        broken = int(count.read_text("ascii")) if count.is_file() else 0
+        if broken >= left:
+            return None
+        count.write_text(str(broken + 1), "ascii")
+    return float(os.environ.get("FAKE_TG_BREAK_S", "1"))
+
+
 def _power_reserve(folder: Path, args, scenario: str) -> int:
     """`record FOLDER ... --power-reserve`: keeps the live file while it "records"
     for FAKE_TG_PR_S seconds of real time (default 1; a hundred times faster than
@@ -372,6 +396,7 @@ def _power_reserve(folder: Path, args, scenario: str) -> int:
     if scenario == "pr_fail":
         sys.stderr.write("error: no input device found\n")
         return 1
+    breaks_at = _breaks_off("FAKE_TG_PR_BREAKS")
     sys.stderr.write(f"Power Reserve Test in {position} until the watch stops (stand-in)\n")
     shown = scenario if scenario in ("gaps", "wrong_rate") else "ok"
     length = float(os.environ.get("FAKE_TG_PR_S", "1"))
@@ -386,6 +411,12 @@ def _power_reserve(folder: Path, args, scenario: str) -> int:
             _write_live(live_path, _live_document(position, 288000, recorded, False, shown, bph, held,
                                                   PR_CLIPPED))
             last = recorded
+        if breaks_at is not None and recorded >= breaks_at:
+            unfinished = folder / f"2026-11-13T14-00-00_{position}"
+            unfinished.mkdir(parents=True, exist_ok=True)
+            (unfinished / "audio-001.wav").write_bytes(b"RIFF")
+            sys.stderr.write(BROKE_OFF)
+            return 1
         time.sleep(0.05)
     recorded = round((time.monotonic() - started) * 100.0 if stopped else length * 100.0, 1)
     if live_path:
@@ -437,11 +468,16 @@ def _on_microphone(args) -> str:
 A_RECORDING = {"level_db": 0.0, "automatic": None, "watch_dbfs": 12.0, "noise_dbfs": -75.0}
 
 
-def _record_sound(take: Path, endpoint: str, seconds: int, heard) -> tuple:
+class Broken(Exception):
+    """This take breaks off here (FAKE_TG_BREAKS)."""
+
+
+def _record_sound(take: Path, endpoint: str, seconds: int, heard, breaks_at=None) -> tuple:
     """The sound of a take on a made-up microphone, or with none a recording's, written as it comes.
     `heard` is told, at each whole second, how much is recorded and the share of the last 10
     seconds that clipped.
-    Returns the share of the whole take that did, and of what its reading is of."""
+    Returns the share of the whole take that did, and of what its reading is of. Raises Broken
+    at the second `breaks_at`, the sound so far left as it is."""
     take.mkdir(parents=True, exist_ok=True)
     pace, began, clipped = float(os.environ.get("FAKE_TG_PACE", "20")), time.monotonic(), []
     path = take / "audio-001.wav"
@@ -455,6 +491,8 @@ def _record_sound(take: Path, endpoint: str, seconds: int, heard) -> tuple:
             clipped.append(1.0 if fake_winmic.peak(microphone) >= 0 else 0.0)
             if n % 4 == 0:
                 heard(n / 4, sum(clipped[-40:]) / len(clipped[-40:]))
+            if breaks_at is not None and n / 4 >= breaks_at:
+                raise Broken
             if n <= 80:
                 time.sleep(max(0.0, began + n / 4 / pace - time.monotonic()))
     for _ in range(200):
@@ -471,8 +509,15 @@ def _log_run(path: str, argv) -> None:
     """Append this run's arguments to the run log, one run at a time (0.9.8). Two runs can
     start at once (a detached first read beside the bridge's own --version), and on Windows
     an append is a seek and then a write, so two at once could write over each other: a
-    line lost, or part of one left that json.loads refuses. A lock file beside the log lets
-    one run in at a time, and the system frees it if a run is killed."""
+    line lost, or part of one left that json.loads refuses."""
+    with _alone(path), open(path, "a", encoding="utf-8") as log:
+        log.write(json.dumps(argv) + "\n")
+
+
+@contextlib.contextmanager
+def _alone(path: str):
+    """One run at a time at what is kept beside the run log: a lock file there lets one in, and
+    the system frees it if a run is killed."""
     with open(path + ".lock", "a+b") as lock:
         lock.seek(0)                                  # every run locks the same first byte
         if os.name == "nt":
@@ -487,8 +532,7 @@ def _log_run(path: str, argv) -> None:
             import fcntl
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         try:
-            with open(path, "a", encoding="utf-8") as log:
-                log.write(json.dumps(argv) + "\n")
+            yield
         finally:
             lock.seek(0)
             if os.name == "nt":
@@ -559,6 +603,9 @@ def main(argv) -> int:
         if scenario == "fail":
             sys.stderr.write("error: no input device found\n")
             return 1
+        if scenario == "usage":
+            sys.stderr.write("error: unexpected argument '--live' found\n")
+            return 2
         if scenario == "garbage":
             sys.stdout.write("this is not json\n")
             return 0
@@ -569,6 +616,7 @@ def main(argv) -> int:
         found = int(os.environ.get("FAKE_TG_BPH", "28800"))
         take = folder / f"2026-11-13T15-00-00_{position}"
         whole = last10 = read = CLIPPED                 # the shares that clipped: of the take, its end, its reading
+        breaks_at = _breaks_off("FAKE_TG_BREAKS")
         endpoint = _on_microphone(args)
         if endpoint:
             if fake_winmic.microphones()[endpoint]["watch_dbfs"] is None:
@@ -581,7 +629,19 @@ def main(argv) -> int:
                     _write_live(live_path, _live_document(position, seconds, recorded, False, scenario, found,
                                                           held, share))
 
-            whole, read = _record_sound(take, endpoint, seconds, heard_so_far)
+            try:
+                whole, read = _record_sound(take, endpoint, seconds, heard_so_far, breaks_at)
+            except Broken:
+                sys.stderr.write(BROKE_OFF)
+                return 1
+        elif breaks_at is not None:
+            if live_path:
+                _write_live(live_path, _live_document(position, seconds, breaks_at, False, scenario, found, held,
+                                                      CLIPPED))
+            take.mkdir(parents=True, exist_ok=True)
+            (take / "audio-001.wav").write_bytes(b"RIFF")
+            sys.stderr.write(BROKE_OFF)
+            return 1
         elif _option(args, "--file") and fake_winmic.microphones():
             _record_sound(take, "", seconds, lambda *_: None)
         if scenario in ("slow", "gaps"):

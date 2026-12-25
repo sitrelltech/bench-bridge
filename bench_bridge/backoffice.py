@@ -91,6 +91,7 @@ class Client:
         self._token = token
         self._install = install
         self.timeout = timeout
+        self.takes_microphones = False       # 1.1.0: what the last hello said ("microphones": true)
         handlers = [_NoRedirect()]
         if self.server.startswith("https://"):
             handlers.append(urllib.request.HTTPSHandler(context=ssl.create_default_context()))
@@ -154,7 +155,9 @@ class Client:
         return self._call("GET", "/api/health", token=False)
 
     def hello(self) -> dict:
-        return self._call("GET", "/api/v1/bench/hello")
+        hello = self._call("GET", "/api/v1/bench/hello")
+        self.takes_microphones = hello.get("microphones") is True
+        return hello
 
     def watches(self, order: str) -> dict:
         number = urllib.parse.quote(order.strip(), safe="")
@@ -211,6 +214,9 @@ class Client:
         return self._call("POST", f"/api/v1/bench/requests/{rid}/progress", body)
 
     def fail(self, request_id: str, reason: str) -> dict:
-        """Say the reading could not be taken: a short code, never free text."""
+        """Say the reading could not be taken: a short code, never free text. `sound_crashed` is of
+        1.1.0, and a server from before it is told what it was told before."""
+        if reason == "sound_crashed" and not self.takes_microphones:
+            reason = "timegrapher_failed"
         rid = urllib.parse.quote(str(request_id), safe="")
         return self._call("POST", f"/api/v1/bench/requests/{rid}/fail", {"reason": reason})

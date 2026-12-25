@@ -30,6 +30,7 @@ What these hold:
 The microphones are made up (fake_winmic.py): no test touches a real one.
 """
 
+import contextlib
 import json
 import os
 import random
@@ -236,6 +237,35 @@ class TestTheRule(GainCase):
         done = self.take(level_db=0.0, watch_dbfs=5.0, then=[(5.0, {"watch_dbfs": -40.0}), (10.0, {"watch_dbfs": 5.0})])
         self.assertEqual((done.how, done.takes, len(self.changes)), (gain.OFTEN_ENOUGH, gain.AGAIN_AT_MOST + 1, 3))
         self.assertEqual((done.listens, done.settling, done.words()), (0, False, ""))
+
+    def test_a_take_that_broke_off_is_not_counted_and_undoes_nothing(self):
+        """Three takes in a row that end with an error leave the next as many to be set in as the first had."""
+        self.bench.microphones(mic_a={"level_db": 23.0, "watch_dbfs": -15.0})
+        folder = self.bench.root / "a take"
+        setting = gain.Setting(A, folder, 80, "Stand 1's microphone")
+        for broken in range(1, gain.AGAIN_AT_MOST + 1):
+            setting._ready()
+            self.assertEqual(setting.how, "")
+            if broken == 1:                                       # the first breaks off as its level was changed
+                (folder / "take 1").mkdir(parents=True)
+                (folder / "take 1" / gain.SOUND_FILE).write_bytes(
+                    fake_winmic.WAV_HEAD + fake_winmic.sound(self.bench.microphone("mic_a"), 5.0))
+                self.assertTrue(setting.look())
+                self.assertEqual((self.level(), setting.changes()), (11.0, "level down 12 dB to 11 dB"))
+            with self.assertLogs("bench_bridge", "INFO") if broken == 1 else contextlib.nullcontext() as said:
+                setting.broke_off()
+            if broken == 1:
+                self.assertIn("level down 12 dB to 11 dB", said.output[0])
+                self.assertTrue(said.output[0].endswith("; the take broke off"))
+            self.assertEqual((setting.broken, self.level()), (broken, 11.0))      # nothing is put back
+        setting._ready()                                          # and this one is set as a first one is
+        self.assertEqual((setting.takes, setting.how, setting.changed), (4, "", False))
+        setting.broken = 0
+        setting._ready()
+        self.assertEqual(setting.how, gain.OFTEN_ENOUGH)
+        # The reading that comes of it heard no watch: the level goes back to where it was found.
+        setting.finish(False)
+        self.assertEqual(self.level(), 23.0)
 
     def test_a_knock_on_the_bench_changes_nothing(self):
         # A quarter of a second far over full scale, wherever it falls in what is listened to at once.

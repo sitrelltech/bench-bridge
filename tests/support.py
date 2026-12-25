@@ -86,6 +86,7 @@ class FakeServer:
         self.cancel_after = None     # answer "cancelled" from this many progress calls on
         self.failed = []             # (request id, reason)
         # Power Reserve Tests (0.5.0)
+        self.takes_microphones = False       # what hello says ("microphones": true, 1.1.0)
         self.takes_runs = False      # what hello says ("power_reserve": true)
         self.summary_every_s = 30
         self.draws_own_trend = True  # what hello says ("run_trend": true)
@@ -197,6 +198,8 @@ class FakeServer:
                         hello["requests"] = True
                     if server.takes_live:
                         hello["live"] = True
+                    if server.takes_microphones:
+                        hello["microphones"] = True
                     if server.takes_runs:
                         hello["power_reserve"] = True
                         hello["summary_every_s"] = server.summary_every_s
@@ -338,10 +341,11 @@ class Bench:
             "BENCH_BRIDGE_QUIET", "BENCH_BRIDGE_STARTUP_DIR", "FAKE_TG_SCENARIO", "FAKE_TG_SLOW_S",
             "FAKE_TG_ARGV_LOG", "FAKE_TG_PR_S", "FAKE_TG_HEARS", "FAKE_TG_VERSION", "FAKE_TG_BPH",
             "FAKE_TG_PR_ENDING", "FAKE_TG_HEARD_BPH", "FAKE_TG_DEVICES", "FAKE_TG_PR_START_S",
-            "FAKE_TG_CLIPPED", "FAKE_TG_PR_CLIPPED", "FAKE_TG_PACE", "FAKE_MICS", "BENCH_BRIDGE_WINMIC_CMD")
+            "FAKE_TG_CLIPPED", "FAKE_TG_PR_CLIPPED", "FAKE_TG_PACE", "FAKE_MICS", "BENCH_BRIDGE_WINMIC_CMD",
+            "FAKE_TG_BREAKS", "FAKE_TG_PR_BREAKS", "FAKE_TG_BREAK_S", "FAKE_CRASHES", "BENCH_BRIDGE_CRASH_LOG_CMD")
 
     def __enter__(self):
-        from bench_bridge import cli, timegrapher
+        from bench_bridge import cli, engine, timegrapher
         self._interactive, self._ask = cli._interactive, cli._ask
         cli._interactive = lambda: False        # never wait for someone to type
         self._pause, self.pauses = cli._pause, []
@@ -359,10 +363,14 @@ class Bench:
         for key in ("FAKE_TG_SCENARIO", "FAKE_TG_SLOW_S", "BENCH_BRIDGE_STARTUP_DIR", "FAKE_TG_PR_S",
                     "FAKE_TG_HEARS", "FAKE_TG_VERSION", "FAKE_TG_BPH", "FAKE_TG_PR_ENDING",
                     "FAKE_TG_HEARD_BPH", "FAKE_TG_DEVICES", "FAKE_TG_PR_START_S",
-                    "FAKE_TG_CLIPPED", "FAKE_TG_PR_CLIPPED", "FAKE_TG_PACE", "FAKE_MICS"):
+                    "FAKE_TG_CLIPPED", "FAKE_TG_PR_CLIPPED", "FAKE_TG_PACE", "FAKE_MICS", "FAKE_TG_BREAKS",
+                    "FAKE_TG_PR_BREAKS", "FAKE_TG_BREAK_S", "FAKE_CRASHES"):
             os.environ.pop(key, None)
-        # 1.0.0: in every test, so none ever touches a real microphone's level (fake_winmic.py).
+        # 1.0.0: in every test, so none ever touches a real microphone's level (fake_winmic.py), nor
+        # (1.1.0) reads this computer's own log, which may hold a crash of today (fake_wevtutil.py).
         os.environ["BENCH_BRIDGE_WINMIC_CMD"] = json.dumps([sys.executable, str(TESTS / "fake_winmic.py")])
+        os.environ["BENCH_BRIDGE_CRASH_LOG_CMD"] = json.dumps([sys.executable, str(TESTS / "fake_wevtutil.py")])
+        engine._known.clear()
         timegrapher._CAN_STOP.clear()           # each test says which Timegrapher it has
         self.argv_log = root / "timegrapher-argv.jsonl"
         os.environ["FAKE_TG_ARGV_LOG"] = str(self.argv_log)
@@ -371,13 +379,14 @@ class Bench:
 
     def __exit__(self, *exc):
         import logging
-        from bench_bridge import cli, timegrapher
+        from bench_bridge import cli, engine, timegrapher
         cli._interactive, cli._ask = self._interactive, self._ask
         cli._pause = self._pause
         while cli._being_set:                   # a bridge that ended takes these with it
             cli._being_set.popitem()[1].finish(True)
         timegrapher.WATCH_EVERY_S = self._watch_every
         timegrapher._CAN_STOP.clear()
+        engine._known.clear()
         logger = logging.getLogger("bench_bridge")
         for handler in list(logger.handlers):
             handler.close()
@@ -393,6 +402,19 @@ class Bench:
         os.environ["FAKE_TG_SCENARIO"] = name
         if slow_s is not None:
             os.environ["FAKE_TG_SLOW_S"] = str(slow_s)
+
+    def breaks_off(self, takes=0, recorders=0, at_s=None) -> None:
+        """So many of the next takes, and of the next Power Reserve runs' recorders, break off (1.1.0)."""
+        os.environ["FAKE_TG_BREAKS"], os.environ["FAKE_TG_PR_BREAKS"] = str(takes), str(recorders)
+        for which in ("FAKE_TG_BREAKS", "FAKE_TG_PR_BREAKS"):
+            Path(f"{self.argv_log}.{which}").unlink(missing_ok=True)
+        if at_s is not None:
+            os.environ["FAKE_TG_BREAK_S"] = str(at_s)
+
+    def sound_crashed(self, *ago) -> None:
+        """Windows' log says its sound engine crashed so many seconds before it is asked; or one of
+        fake_wevtutil's words."""
+        os.environ["FAKE_CRASHES"] = ago[0] if ago and isinstance(ago[0], str) else json.dumps(ago)
 
     def timegrapher_runs(self) -> list:
         """Every command line the stand-in Timegrapher was started with."""

@@ -282,7 +282,7 @@ class TestWhenTheReadingCannotBeTaken(RunCase):
         self.assertIn("in the USB port it was set up on", text)
         self.assertIn("bench-bridge stations set", text)
         self.assertNotIn("Timegrapher stopped with an error", text)
-        self.assertEqual(len(self.devices_asked()), 1)
+        self.assertEqual((len(self.devices_asked()), len(self.records())), (1, 1))      # not tried again (1.1.0)
 
     def test_the_words_name_the_stand_else_the_microphone(self):
         # The stand where the caller knows it; else the microphone's id (`stations check`
@@ -311,7 +311,7 @@ class TestWhenTheReadingCannotBeTaken(RunCase):
         os.environ["FAKE_TG_DEVICES"] = "fail"
         self.listening_on("mic-gone")
         self.assertEqual(self.reason_for("fail")[0], "timegrapher_failed")
-        self.assertEqual(len(self.devices_asked()), 1)
+        self.assertEqual(len(self.devices_asked()), len(self.records()))      # once for each take (1.1.0)
 
     def test_a_list_that_is_not_a_list_keeps_timegrapher_failed(self):
         # Timegrapher answered, but not with a list: nobody can tell either.
@@ -319,7 +319,7 @@ class TestWhenTheReadingCannotBeTaken(RunCase):
         os.environ["FAKE_TG_DEVICES"] = "odd"
         self.listening_on("mic-gone")
         self.assertEqual(self.reason_for("fail")[0], "timegrapher_failed")
-        self.assertEqual(len(self.devices_asked()), 1)
+        self.assertEqual(len(self.devices_asked()), len(self.records()))      # once for each take (1.1.0)
 
     def test_a_take_that_runs_out_of_time_stays_timed_out_and_asks_nothing(self):
         # A microphone that is not there stops Timegrapher at once with an error, never by

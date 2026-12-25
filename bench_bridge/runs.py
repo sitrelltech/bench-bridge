@@ -87,6 +87,15 @@ whose result the server refused for good is kept until a person deletes it: its
 folders hold the only copy of the test. Since 0.9.4 `bench-bridge resend` sends such a
 result again once the cause is put right (resent): taken, the run is a posted one.
 
+Since 1.1.0 a run whose recording breaks off as it begins starts again by itself: Timegrapher
+stopped with an error, as it does when Windows' sound engine crashes (engine.py), in the run's
+first ten minutes (cli._starts_again says when, and how often). It starts from its first read
+whichever broke off, that read or the recorder after it (start_over), because its microphone is
+set in that read, and one that lost its power for a moment comes back with its automatic gain on.
+So the run time counts from the recording that stood, and is short by the minutes before it. A run
+that has recorded for longer ends with no result, as before: a recorder that stops with an error
+prints none, and what it heard is only in its sound.
+
 Each run's own folder is a clean Timegrapher session folder (FOLDER), outside
 Timegrapher's library. The bridge's files sit beside it, in FOLDER.bridge:
 state.json, record.json (what the recorder printed), record.err, live.json,
@@ -200,6 +209,7 @@ class Run:
     # 0.9.3: the server refused its result for good, so its folders hold the only copy of the
     # test: prune never deletes them, and `bench-bridge status` lists them for a person.
     result_refused: bool = False
+    broke_off: int = 0            # 1.1.0: how often its recording broke off and was started again
 
     @property
     def bridge_dir(self) -> Path:
@@ -363,6 +373,28 @@ def running(run: Run) -> bool:
     if child is not None:
         return child.poll() is None
     return bool(run.pid) and _still_running(run.pid, run.created)
+
+
+def answered(run: Run) -> int | None:
+    """The exit code of a run's Timegrapher, its first read's or its recorder's (1.1.0), or None
+    where nobody can say: it still runs, or a bridge before this one started it."""
+    child = _children.get(run.id)
+    return None if child is None else child.poll()
+
+
+def last_words(run: Run) -> tuple:
+    """When a run's Timegrapher that has ended last wrote to its error file (time.time(); now when
+    that cannot be read), and the last line there (1.1.0): why it stopped, for the bridge's log."""
+    path = run.bridge_dir / (FIRST_ERROR_FILE if run.first_reading else ERROR_FILE)
+    try:
+        with open(path, "rb") as file:
+            file.seek(max(0, file.seek(0, os.SEEK_END) - 2000))
+            lines = file.read().decode("utf-8", errors="replace").split("\n")
+        when = path.stat().st_mtime
+    except OSError:
+        return time.time(), ""
+    said = next((line.strip() for line in reversed(lines) if line.strip()), "")
+    return when, "".join(ch if ch.isprintable() else " " for ch in said)[:200]
 
 
 def end(run: Run) -> None:
@@ -665,9 +697,32 @@ def _first_read(run: Run, cmd: list, station: dict) -> None:
     _launch(run, cmd, args, FIRST_FILE, FIRST_ERROR_FILE)
 
 
+def start_over(run: Run) -> None:
+    """Make a run ready for another first read, its recorder having stopped with an error (1.1.0;
+    cli._starts_again says when). What the recorder left, minutes at most, is removed, and the
+    run's own trend starts anew with the next one, as its run time does. The live file must be
+    gone: its readings would be taken for the next recorder's, and so would its being there
+    (recording_begun). Raises RunError when another program holds it for good."""
+    end(run)
+    with _trend_lock:                           # Sampler reads it no more until a round finds the new one
+        _sampled.pop(run.id, None)
+    try:
+        _remove(run.bridge_dir / LIVE_FILE)
+    except OSError as exc:
+        raise RunError(f"Another program holds what the recorder left ({exc}).", "failed") from None
+    timegrapher.clear(Path(run.folder))
+    with contextlib.suppress(OSError):          # the new trend's first point replaces it all the same
+        (run.bridge_dir / trend.TREND_FILE).unlink()
+    with _trend_lock:
+        _saved_key.pop(run.id, None)
+        _trends[run.id] = (run.bridge_dir, trend.new())
+    run.phase, run.bph, run.first_clipped, run.stop_file = FIRST_READ, None, None, ""
+
+
 def end_first_read(run: Run) -> None:
     """End a run's first read and remove it, for another in its place (1.0.0): its microphone
-    was set while it listened (gain.py), and only a take of one loudness is read."""
+    was set while it listened (gain.py), and only a take of one loudness is read; or (1.1.0)
+    it broke off, or the recorder after it did."""
     end(run)
     timegrapher.clear(run.bridge_dir / FIRST_READ_DIR)
     with contextlib.suppress(OSError):          # the new read replaces it all the same
@@ -818,6 +873,18 @@ def _first_save(run: Run):
             if attempt < 2:
                 time.sleep(SAVE_RETRY_S)
     return refused
+
+
+def _remove(path: Path) -> None:
+    """Remove a file, tried three times as a save is: another program may hold it for an instant.
+    Raises OSError when it stays."""
+    for attempt in range(3):
+        try:
+            return path.unlink(missing_ok=True)
+        except OSError:
+            if attempt == 2:
+                raise
+            time.sleep(SAVE_RETRY_S)
 
 
 def _refused_code(exc) -> str:

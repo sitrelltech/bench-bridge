@@ -33,6 +33,8 @@ readings.
   reading begins, so that its sound does not clip: an amplitude read from cut-off ticks is off.
   Where it clips all the same the bridge says so, at the bench and with the figures it sends
   (see "Sound that clips").
+- **A recording that breaks off starts again**, as when Windows' own sound engine crashes, which
+  ends every recording on the computer (see "When a recording breaks off").
 
 Update the bridge BEFORE Timegrapher: it is written to read the Timegrapher it knows and the
 one after it.
@@ -174,6 +176,8 @@ stand, dial up, before asking, and keep the bench quiet while it listens.
   clipping until that is done.
 - **Cancel:** when staff cancel a request the bridge stops listening within a couple of
   seconds and nothing is stored.
+- **A recording that breaks off** (1.1.0) starts again by itself, three times at most. Whoever
+  asked waits a little longer and gets the reading (see "When a recording breaks off").
 - **A microphone that is not there** (0.9.7): when Timegrapher stops with an error and its list
   of microphones no longer holds the stand's, an empty list included, the server is told
   `microphone_missing` rather than `timegrapher_failed`, and the console names the stand and
@@ -288,6 +292,9 @@ hours pass.
   (its live file is there): Timegrapher refuses a stop file that is already there when it
   starts, so one made just after the recorder was started, on a busy computer, ended the test
   with no result. A stop asked before then waits for a later summary.
+- **A test that breaks off in its first ten minutes** (1.1.0) starts over by itself, from its
+  first 45 seconds, five times at most. One that has recorded for longer ends with no result
+  (see "When a recording breaks off").
 - **Abandoning a test** in the back office ends a run with no result; the bridge ends the
   recorder at its next word and the sound stays on this computer.
 - **Keep the computer awake and on.** While a recorder runs the bridge asks Windows not to
@@ -303,8 +310,8 @@ hours pass.
 - **Why a run did not happen**, as the bridge tells the server: `disk_full` (too little
   room), `no_station` (this computer has no such station), `microphone_missing` (0.9.7: the
   first read stopped with an error and Timegrapher no longer lists the station's microphone),
-  `recorder_ended` (the recorder ended with no result), `bad_request` (a value outside the
-  bridge's own bounds).
+  `sound_crashed` (1.1.0: Windows' sound crashed, which ended the recording), `recorder_ended`
+  (the recorder ended with no result), `bad_request` (a value outside the bridge's own bounds).
 
 ### Stations: `bench-bridge stations`
 
@@ -418,6 +425,35 @@ It is a warning and no more: the check or the test goes on and is posted as it w
 `stations check` after a change shows whether it helped. What helps where the level cannot: the
 watch seated another way on its stand, or a microphone that takes more.
 
+## When a recording breaks off
+
+A recording can end with an error in the middle: its microphone was pulled out or lost its power
+for a moment, or Windows' own sound engine crashed. That engine (`audiodg.exe`) serves every
+microphone on the computer, so when it crashes every recording ends at once, those of the tests on
+the other stands too, and Windows starts it again by itself a moment later. On some computers it
+happens now and then as a program opens a microphone, whichever program that is. It has been seen
+where the sound maker's own add-on for microphones runs inside the engine, and crashed there.
+
+Since 1.1.0 the bridge starts again what broke off:
+
+- **A reading** (Read from Bench, or by hand) is taken again after about two seconds, three times
+  at most. The 80 seconds start from the beginning, and only the take that ran to its end is read.
+  The server goes on hearing from the bench, and a request cancelled meanwhile is called off.
+- **A Power Reserve Test** starts over in its first ten minutes, from the 45 seconds in which its
+  microphone is set, five times at most. Its run time counts from the recording that stood, so it
+  is short by those minutes. A test that has recorded for longer ends with no result: Timegrapher
+  prints none for a recording that ended with an error. Its sound stays in the test's folder.
+- **Not started again** is what would only fail again: a microphone that is not there (said as
+  `microphone_missing`), a command line Timegrapher does not take, a recording played in place of
+  the microphone (`--file`); nor a test staff were stopping.
+
+The window says each time what happened: "Windows' sound crashed, which ended the recording. The
+80 seconds start again." Windows notes such a crash in its own log (Event Viewer, Windows Logs,
+Application: an Application Error naming `audiodg.exe`), and the bridge asks that log for the times
+of the last day when a recording has broken off, and for nothing else in it. Where no crash is there
+it says "The recording broke off." A server that knows the word is told `sound_crashed` when the
+last try failed too; one from before it, `timegrapher_failed`.
+
 ## Take a reading by hand
 
 Put the watch on the stand, dial up, and name its work order:
@@ -524,9 +560,11 @@ that is not there, which must say it is missing (it opens no microphone); and on
 recording at its real speed while a made-up microphone is set: the bridge must be able to read
 the take's sound while the program writes it, and to start the take again in the same folder.
 `tests/test_run.py` holds `run`, `tests/test_live.py` the live view, `tests/test_power_reserve.py`
-the Power Reserve Tests, `tests/test_gain.py` the setting of the microphones and
-`tests/test_stand_in.py` the stand-in's own promises to the other tests. No test touches a real
-microphone: `tests/fake_winmic.py` stands in for the program that asks Windows, with made-up ones.
+the Power Reserve Tests, `tests/test_gain.py` the setting of the microphones,
+`tests/test_breaks_off.py` what starts again by itself and `tests/test_stand_in.py` the stand-in's
+own promises to the other tests. No test touches a real microphone, or this computer's log:
+`tests/fake_winmic.py` stands in for the program that asks Windows about one, with made-up ones,
+and `tests/fake_wevtutil.py` for the one that reads the log.
 
 ## Licence
 

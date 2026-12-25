@@ -48,6 +48,7 @@ from pathlib import Path
 from .config import MAX_LIFT, MAX_SECONDS, MIN_LIFT, MIN_SECONDS, POSITIONS
 
 EXE_NAMES = ("timegrapher.exe", "timegrapher")
+USAGE = 2                   # what it answers to a command line it does not take: it always will
 WATCH_EVERY_S = 1.0         # Timegrapher replaces its live file about once a second
 
 
@@ -55,11 +56,12 @@ class TimegrapherError(Exception):
     """Timegrapher could not be run, stopped with an error, or printed something
     that is not the document the bridge expects. The message is for the person
     at the bench; `code` is the short reason the server is told when the take
-    was one it asked for."""
+    was one it asked for. `broke_off` (1.1.0) says that it was a recording, and
+    Timegrapher stopped with an error: another one may well go through."""
 
-    def __init__(self, message: str, code: str = "timegrapher_failed"):
+    def __init__(self, message: str, code: str = "timegrapher_failed", *, broke_off: bool = False):
         super().__init__(message)
-        self.code = code
+        self.code, self.broke_off = code, broke_off
 
 
 class Stopped(Exception):
@@ -161,7 +163,7 @@ def _run(cmd: list, args: list, *, timeout: float, want_json: bool = True, quiet
     if process.returncode != 0:
         raise TimegrapherError(
             f"Timegrapher stopped with an error ({args[0]}, exit {process.returncode}). "
-            "Its own message is above.")
+            "Its own message is above.", broke_off=args[0] == "record" and process.returncode != USAGE)
     if not want_json:
         return text.strip()
     try:
