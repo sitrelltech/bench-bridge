@@ -40,8 +40,8 @@ where it was (finish).
 
 Nothing here stops a take for good or is raised: a microphone whose controls Windows will not
 show or change is recorded as it is. Nothing is changed after those first seconds, nor on a
-microphone a test is recording from (cli._setting). The default input is left alone, since it
-can be a headset as well as a stand's microphone.
+microphone a test records from, or may (cli._recorded_from). The default input is left alone,
+since it can be a headset as well as a stand's microphone.
 
 Windows is asked by winmic.py, a program of its own.
 """
@@ -93,6 +93,7 @@ NO_SOUND = "the take's sound could not be read"
 REFUSED = "Windows refused the change"
 NO_CONTROLS = "no level and no automatic gain to set"
 NO_ANSWER = "Windows would not show its controls"
+WENT_WRONG = "setting it went wrong"
 
 
 class ControlError(Exception):
@@ -179,7 +180,10 @@ def _automatic_off(device: str) -> Controls:
 
 
 def _set_level(device: str, level: float) -> Controls:
-    return _controls(_ask_windows("level", endpoint_of(device), f"{level:.3f}"))
+    now = _controls(_ask_windows("level", endpoint_of(device), f"{level:.3f}"))
+    if now.level is None:
+        raise ControlError("its level could not be read back")
+    return now
 
 
 # ─────────────────────────── What was taken ───────────────────────────
@@ -212,7 +216,7 @@ def found_at(device: str, level: float) -> float:
         kept = None
     found, left = (number(kept.get(name)) for name in ("found_db", "left_db")) \
         if isinstance(kept, dict) else (None, None)
-    return found if None not in (found, left) and abs(left - level) < 0.1 and found > level else level
+    return found if found is not None and _same(left, level) and found > level else level
 
 
 def _keep(device: str, found: float, left: float) -> None:
@@ -307,10 +311,11 @@ class Setting:
         self.how = "" if endpoint_of(device) else LEFT_ALONE
         self.again = False
         self.trouble = ""                                    # what Windows said, or why the sound was not read
-        self.found: Controls | None = None                   # as the first take began
-        self.began: Controls | None = None                   # as this one did
+        self.began: Controls | None = None                   # as this take began
         self.now: Controls | None = None
         self.most: float | None = None                       # the highest its level is set to (found_at)
+        self.found: float | None = None                      # its level before the bridge first moved it,
+        self.left: float | None = None                       # and where the bridge last put it; None: not moved
         self.listens, self.peak, self.clips = 0, None, False         # in this take, and what the last one heard
         self.watch_heard: bool | None = None                 # by the take that stood, once it is over
         self._stands = ""                                    # how it would end if the first seconds were over now
@@ -341,20 +346,28 @@ class Setting:
 
     def finish(self, watch_heard: bool) -> "Setting":
         """The take that stands is over, or was called off. Nothing is changed from here on, but
-        for a level moved for a reading that heard no watch: that goes back to where it was found."""
+        for a level moved for a reading that heard no watch (_put_back)."""
         self._over.set()
         if self._thread is not None:
             self._thread.join(2 * WINDOWS_ANSWERS_S)
         self.watch_heard, self.again = watch_heard, False
         if not self.how:
             self._ends()
-        if not watch_heard and self.found is not None and _moved(self.found, self.now):
-            try:
-                self.now, self.how = _set_level(self.device, self.found.level), PUT_BACK
-                _keep(self.device, self.most, self.now.level)
-            except ControlError as exc:
-                self.how, self.trouble = REFUSED, str(exc)
+        if not watch_heard and not _same(self.found, self.left):
+            self._put_back()
         return self
+
+    def _put_back(self) -> None:
+        """Back to where the level was found, unless someone else has set it meanwhile."""
+        try:
+            self.now = controls(self.device)
+            if _same(self.now.level, self.left):
+                self.now, self.how = _set_level(self.device, self.found), PUT_BACK
+                _keep(self.device, self.most, self.now.level)
+        except ControlError as exc:
+            self.how, self.trouble = REFUSED, str(exc)
+        except Exception as exc:
+            self._went_wrong(exc)
 
     @property
     def changed(self) -> bool:
@@ -396,15 +409,25 @@ class Setting:
         except ValueError as exc:
             self.trouble = str(exc)
             more = self._ends(NO_SOUND)
+        except Exception as exc:
+            more = self._went_wrong(exc)
         return more
+
+    def _went_wrong(self, exc: Exception) -> bool:
+        """Something nobody thought of. It would end the bridge, and with it what watches the tests on the
+        other stands; so it goes in the log, and the microphone stays as it is."""
+        log.exception("%s: setting it went wrong", self.microphone)
+        self.trouble = type(exc).__name__
+        return self._ends(WENT_WRONG)
 
     def _look(self) -> bool:
         sound = _Sound.of(self.folder, self._earlier)
         if sound is None:
             return True
         if self.began is None:
-            self.now = controls(self.device)
-            self.began, self.found = self.now, self.found or self.now
+            self.now = self.began = controls(self.device)
+            if self.left is not None and not _same(self.now.level, self.left):
+                self.most = self.found = self.left = None    # someone else has set it since: it is found there
             if self.now.automatic is not True and not self.now.settable:
                 return self._ends(NO_CONTROLS)
         if sound.seconds > self.until:
@@ -430,6 +453,7 @@ class Setting:
         if (to - level) * change <= 0 or abs(to - level) < LEAST_STEP_DB:
             return self._right(LOWEST if change < 0 else QUIET)
         before, self.now, self._stands = self.now, _set_level(self.device, to), ""
+        self.found, self.left = level if self.found is None else self.found, self.now.level
         _keep(self.device, self.most, self.now.level)
         self._listen_after_now()
         return True if _moved(before, self.now) else self._ends(STUCK)
@@ -489,6 +513,11 @@ def _moved(before: Controls, after: Controls) -> float:
         return 0.0
     by = round(after.level - before.level, 1)
     return by if abs(by) >= 0.1 else 0.0
+
+
+def _same(one: float | None, other: float | None) -> bool:
+    """Whether two levels are one, both not known included: a driver gives one back a little off."""
+    return one is other if None in (one, other) else abs(one - other) < 0.1
 
 
 def _db(value: float) -> str:

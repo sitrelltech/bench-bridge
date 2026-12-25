@@ -15,12 +15,14 @@ What these hold:
   * nothing is changed after the seconds Timegrapher leaves out of its reading, and a take is not
     started again for ever;
   * a knock changes nothing; a watch put on late, or handled at first, is still set for; and a
-    level moved in a take that heard no watch goes back to where it was found;
+    level moved in a take that heard no watch goes back to where it was found, unless someone
+    else has set it since;
   * nothing here stops a take or is raised: a driver that hangs or refuses, a microphone that is
-    not there, sound that cannot be read. The default input is never touched;
+    not there, sound that cannot be read, someone at the level meanwhile. The default input is
+    never touched;
   * while it is being set, the live view and a test's summary do not say that the sound clips;
   * a Power Reserve Test's microphone is set during its first read, never while one records from
-    it; and what the test is told of that read's clipping is how it ended;
+    it, or may; and what the test is told of that read's clipping is how it ended;
   * `bench-bridge gain off` stops all of it, and stays off through a new setup;
   * the program that asks Windows does the three things it is for and no others.
 
@@ -29,6 +31,7 @@ The microphones are made up (fake_winmic.py): no test touches a real one.
 
 import json
 import os
+import random
 import shutil
 import struct
 import subprocess
@@ -60,7 +63,8 @@ class GainCase(unittest.TestCase):
         its level, as (take, its own second, level), and self.changes what was said of each take
         that started again."""
         self.bench.microphones(mic_a=microphone)
-        folder = self.bench.root / f"take-{time.monotonic_ns()}"
+        self.readings = getattr(self, "readings", 0) + 1
+        folder = self.bench.root / f"reading {self.readings}"
         setting = gain.Setting(device, folder, seconds, "Stand 1's microphone")
         self.levels, self.changes, clock, then = [], [], 0.0, list(then)
         while True:
@@ -209,6 +213,72 @@ class TestTheRule(GainCase):
         done = self.take(heard=False, watch_dbfs=None)
         self.assertEqual(([level for _, _, level in self.levels], done.how, self.level()), ([14.0], gain.PUT_BACK, -6.0))
         self.assertEqual(gain._levels(), {A: {"found_db": 14.0, "left_db": -6.0}})
+
+    def test_a_level_someone_else_sets_meanwhile_is_theirs(self):
+        # At the slider, or another program's. The bridge had moved nothing: there is nothing to put back.
+        done = self.take(heard=False, automatic=True, level_db=5.0, watch_dbfs=-20.0, then=[(2.75, {"level_db": 8.0})])
+        self.assertEqual((done.how, done.takes, self.level(), self.levels), (gain.SET, 2, 8.0, []))
+        # It had, and the level is not where it left it: as the next take begins (7.5 seconds in),
+        loud = {"heard": False, "automatic": False, "level_db": 12.0, "watch_dbfs": 0.0, "noise_dbfs": -75.0}
+        done = self.take(**loud, then=[(7.5, {"level_db": -11.0})])
+        self.assertEqual(([(take, level) for take, _, level in self.levels], done.takes, self.level()),
+                         ([(1, 0.0), (1, -12.0)], 2, -11.0))
+        # or once the last one is over.
+        put_back = gain.Setting._put_back
+        with mock.patch.object(gain.Setting, "_put_back", lambda setting: (
+                self.bench.microphones(mic_a={"level_db": 3.0}), put_back(setting))):
+            done = self.take(**loud)
+        self.assertEqual((done.how, self.level()), (gain.SET, 3.0))
+        # Moved again from where they put it, it goes back there, and not to where the first take found it.
+        done = self.take(**{**loud, "watch_dbfs": -3.0}, then=[(7.5, {"level_db": 10.0})])
+        self.assertEqual(([(take, level) for take, _, level in self.levels], done.how, self.level()),
+                         ([(1, 0.0), (1, -7.0), (2, -2.0), (2, -7.0)], gain.PUT_BACK, 10.0))
+
+    def test_whatever_happens_meanwhile_nothing_is_raised_and_no_level_goes_past_where_it_was_put(self):
+        chance = random.Random(20)
+
+        def ask(*args):                                           # in this process, for its speed
+            if chance.random() < 0.02:
+                raise gain.ControlError("Windows was busy")
+            return {**fake_winmic.answer(args), **({"level_db": None} if chance.random() < 0.01 else {})}
+
+        def meanwhile():
+            return chance.uniform(0, 30), chance.choice((
+                {"level_db": chance.uniform(-12, 23)}, {"watch_dbfs": chance.uniform(-60, 12)}, {"watch_dbfs": None},
+                {"noise_dbfs": chance.uniform(-80, 3)}, {"automatic": True}, {"refuses": chance.random() < 0.5}))
+
+        with mock.patch.object(gain, "_ask_windows", ask):
+            for _ in range(40):
+                gain._levels_path().unlink(missing_ok=True)       # what an earlier one took is not given back here
+                level, then = chance.uniform(-12, 23), sorted((meanwhile() for _ in range(chance.randrange(5))), key=str)
+                then.sort(key=lambda one: one[0])
+                how = {"seconds": chance.choice((5, 20, 45)), "heard": chance.random() < 0.6, "level_db": level,
+                       "automatic": chance.random() < 0.3, "automatic_db": 9.0, "watch_dbfs": chance.uniform(-50, 12),
+                       "noise_dbfs": -75.0, "refuses": False, "stuck": chance.random() < 0.05}
+                with self.subTest(then=then, **how):
+                    done = self.take(then=then, **how)
+                    self.assertNotEqual(done.how, gain.WENT_WRONG)
+                    self.assertLessEqual(max([self.level()] + [level for _, _, level in self.levels]),
+                                         0.01 + max([level] + [change.get("level_db", -12) for _, change in then]))
+                    self.assertLessEqual(done.takes, gain.AGAIN_AT_MOST + 1)
+                    self.assertTrue(done.note() + done.words() + done.changes())
+
+    def test_what_nobody_thought_of_is_logged_and_the_take_goes_on(self):
+        with mock.patch.object(gain.Setting, "_look", side_effect=TypeError("no")), \
+                self.assertLogs("bench_bridge", "ERROR") as said:
+            done = self.take(level_db=12.0, watch_dbfs=0.0)
+        self.assertEqual((done.how, done.trouble, done.takes, done.words(), self.level()),
+                         (gain.WENT_WRONG, "TypeError", 1, "", 12.0))
+        self.assertIn("Stand 1's microphone: setting it went wrong", said.output[0])
+        asked, controls = [], gain.controls
+
+        def once_over(device):                                    # after the first take began, and the second
+            asked.append(device)
+            return controls(device) if len(asked) < 3 else {}["no"]
+
+        with mock.patch.object(gain, "controls", once_over), self.assertLogs("bench_bridge", "ERROR"):
+            done = self.take(heard=False)
+        self.assertEqual((done.how, done.trouble, done.takes, self.level()), (gain.WENT_WRONG, "KeyError", 2, -12.0))
 
     def test_the_bottom_of_the_range_is_as_far_as_it_goes_and_that_is_said(self):
         done = self.take(level_db=0.0, watch_dbfs=30.0)
@@ -569,6 +639,32 @@ class TestAPowerReserveTest(InATake, PowerReserveCase):
         self.assertTrue(left_alone(A))
         self.assertFalse(left_alone(B))                           # another stand's is free
         self.assertFalse(left_alone(A, but=support.RUN_ID))       # and so is its own, as it starts
+        # A test that cannot be told may be on it: its state file is held by another program, or damaged.
+        state, read, held = run.bridge_dir / runs.STATE_FILE, Path.read_text, []
+
+        def read_text(path, *args, **kwargs):
+            if path == state and len(held) < holds:
+                held.append(1)
+                raise PermissionError(13, "in use")
+            return read(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", read_text), mock.patch.object(cli.time, "sleep"):
+            for holds, a, b in ((10 ** 6, True, True), (2, True, False)):            # for good; and for an instant
+                self.assertEqual((left_alone(A), held.clear(), left_alone(B), held.clear())[::2], (a, b), holds)
+        whole = state.read_bytes()
+        state.write_bytes(whole[:40])
+        with mock.patch.object(cli.time, "sleep"):
+            self.assertTrue(left_alone(B))
+        state.write_bytes(whole)
+        # So may one on the default input, which can be any microphone, or on a stand that is no longer known.
+        settings.stations = [{**station, "device": ""} if station["key"] == "stand-1" else station
+                             for station in settings.stations]
+        self.assertEqual((left_alone(A), left_alone(B)), (True, True))
+        settings.stations = [station for station in settings.stations if station["key"] != "stand-1"]
+        self.assertTrue(left_alone(B))
+        run.state = "posted"                                      # over: nothing records from anywhere
+        runs.save(run)
+        self.assertFalse(left_alone(B))
 
     def test_an_empty_stand_and_a_test_ended_from_the_shop_leave_the_level_where_it_was(self):
         self.bench.microphones(mic_a={"automatic": False, "watch_dbfs": None, "noise_dbfs": 5.0, "level_db": 2.0})
@@ -657,6 +753,12 @@ class TestTheCommand(PowerReserveCase):
         self.bench.microphones(mic_a={})
         self.bench.run("stations", "set", "stand-1", "--device", A)
         self.assertNotIn("default input", self.bench.run("run", "--polls", "1")[1])
+        settings = config.load_settings()                         # and it names the one it is
+        settings.stations = [{"key": "stand-1", "name": "Stand 1", "device": A, "position": "DU"},
+                             {"key": "stand-2", "name": "Stand 2", "device": "", "position": "DU"}]
+        config.save_settings(settings.check())
+        self.assertIn(words.replace("Stand 1", "Stand 2").replace("stand-1", "stand-2"),
+                      self.bench.run("run", "--polls", "1")[1])
 
     def test_picking_a_microphone_that_clips_says_the_bridge_sets_it(self):
         self.bench.microphones(mic_a={"level_db": 23.0, "watch_dbfs": 0.0})

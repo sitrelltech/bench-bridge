@@ -301,15 +301,31 @@ def _setting(settings: config.Settings, device: str, folder: Path, seconds: int,
              but: str = "") -> gain.Setting:
     """What sets the microphone `device` as a take of `seconds` into `folder` begins (1.0.0). It
     leaves it alone when the bench wants that (`bench-bridge gain off`), and when a Power Reserve
-    Test other than `but` (the one starting now, by its id) records from it: a level that moves
-    in a recording would move that test's figures."""
+    Test other than `but` (the one starting now, by its id) records from it, or may."""
     stand = _stand_on(settings, device)
-    sets = settings.adjust_gain and not any(
-        run.id != but and runs.busy(run)
-        and (runs.station_for(settings, run.station) or {}).get("device") == device
-        for run in runs.active(settings))
+    sets = settings.adjust_gain and gain.endpoint_of(device) and not _recorded_from(settings, device, but)
     return gain.Setting(device if sets else "", folder, seconds,
                         f"{stand}'s microphone" if stand else "The microphone")
+
+
+def _recorded_from(settings: config.Settings, device: str, but: str) -> bool:
+    """Whether a Power Reserve Test other than `but` records from the microphone `device`, or may:
+    a level that moves in a recording moves that test's figures. A test on the default input can
+    be on any microphone, as can one whose station is not in the settings any more. Where one of
+    this computer's tests cannot be told (its state file is held by another program, or damaged),
+    it can be on this one: that is asked again for a second, since the state of a test that is
+    starting was written a moment ago."""
+    for _ in range(5):
+        known = runs.load_all_known(settings)
+        if known is not None:
+            break
+        time.sleep(0.2)
+    else:
+        log.warning("a microphone is left as it is: not every test on this computer could be told")
+        return True
+    return any(run.id != but and run.active and runs.busy(run)
+               and ((runs.station_for(settings, run.station) or {}).get("device") or device) == device
+               for run in known)
 
 
 def _say_set(setting: gain.Setting, before: str = "") -> None:
@@ -1613,11 +1629,11 @@ def cmd_run(args) -> int:
                 say(f"Watching {len(left)} Power Reserve Test(s) started before; their results are sent "
                     "when each one ends.")
             runs.prune(settings)
-        alone = [station["name"] for station in config.stations_of(settings) if not station.get("device")]
+        alone = [station for station in config.stations_of(settings) if not station.get("device")]
         if alone and settings.adjust_gain and sys.platform == "win32":
-            say(f"{alone[0]} listens to the default input, which can be any microphone, so its level is "
-                "left as it is. To have the bridge set it for each watch, give the stand its own: "
-                f"bench-bridge stations set {config.stations_of(settings)[0]['key']}")
+            say(f"{alone[0]['name']} listens to the default input, which can be any microphone, so its level "
+                "is left as it is. To have the bridge set it for each watch, give the stand its own: "
+                f"bench-bridge stations set {alone[0]['key']}")
         say("Leave this window open. Close it, or press Ctrl+C, to stop.")
         try:
             return _serve(client, settings, cmd, wait=_poll_wait(hello), polls=args.polls,

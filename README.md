@@ -377,14 +377,18 @@ microphone is opened once. After three times the next take stands, whatever it s
   80 seconds start again." The log has a line for each take, changed or not.
 - The level is Windows' own, the slider in the microphone's Properties, so it holds for every
   program on the computer, and it stays where the last watch left it. A reading that heard no
-  watch puts it back where it was.
+  watch puts it back where it was, unless someone has moved it since.
 - A microphone too quiet for a watch from the start is not turned up: that is yours to do, on the
   same slider. Set by hand, the level is where the bridge finds it from then on.
 - A stand on "the default input" is left as it is, since that can be a headset as well as the
   stand's microphone; `run` says so when it starts. Give the stand its own microphone
   (`bench-bridge stations set`) and it is set like the others.
-- No microphone is touched while a Power Reserve Test records from it, or while a recording is
-  read in its place (`--file`), nor by `clock`, `selftest` and `stations`.
+- No microphone is touched while a Power Reserve Test records from it, or may: a test on a stand
+  that is on "the default input" can be on any of them, so while it records none is set. Nor is
+  one while a recording is read in its place (`--file`), or by `clock`, `selftest` and `stations`.
+- A bridge that is closed while it sets a test's microphone does not start that first read again
+  when it is back. It is read with the change in it, which can end the test as `no_rate`: start
+  the test again.
 - Where Windows will not show or change a microphone's controls the take goes on with it as it is,
   and the log says why.
 
