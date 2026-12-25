@@ -302,6 +302,17 @@ def record(cmd: list, folder: Path, *, position: str, seconds: int, device: str 
         raise
 
 
+def clear(folder: Path) -> None:
+    """Remove what an ended take left in the folder it was given (1.0.0), so the next one into
+    it is alone there. What another program holds this instant is left: Timegrapher's report is
+    of the takes that finished, and gain.py looks past it."""
+    for path in list(folder.glob("*")):
+        try:
+            shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
+        except OSError:
+            continue
+
+
 def session(cmd: list, folder: Path, *, watch=None) -> dict:
     """The session report for the folder a take was recorded into: its reading,
     with each plus-or-minus and the conditions. It must be the folder that was

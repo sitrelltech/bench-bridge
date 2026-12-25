@@ -24,9 +24,10 @@ import time
 import unittest
 import wave
 from pathlib import Path
+from unittest import mock
 
 import support  # noqa: F401
-from bench_bridge import live, reading, runs, timegrapher
+from bench_bridge import cli, config, gain, live, reading, runs, timegrapher
 
 EXE = os.environ.get("TIMEGRAPHER_EXE") or timegrapher.find()
 
@@ -53,9 +54,10 @@ def _hiss(path: Path, seconds: int, rate: int = 48000) -> None:
         out.writeframes(samples.tobytes())
 
 
-def _too_loud(source: Path, out: Path, *, until_s: float | None = None) -> None:
-    """A copy of a 16-bit mono recording far too loud for its input (0.9.9): every sample 30
-    times over and cut at full scale, for its first `until_s` seconds or all of it."""
+def _copy(source: Path, out: Path, times: float, *, until_s: float | None = None) -> None:
+    """A copy of a 16-bit mono recording with every sample so many times over and cut at full
+    scale, for its first `until_s` seconds or all of it. 30 times is far too loud for its
+    input (0.9.9)."""
     with wave.open(str(source), "rb") as recording:
         channels, width, rate = recording.getnchannels(), recording.getsampwidth(), recording.getframerate()
         samples = array.array("h")
@@ -65,7 +67,7 @@ def _too_loud(source: Path, out: Path, *, until_s: float | None = None) -> None:
     if sys.byteorder == "big":
         samples.byteswap()
     loud = len(samples) if until_s is None else int(until_s * rate)
-    samples = array.array("h", (max(-32768, min(32767, 30 * s)) if n < loud else s
+    samples = array.array("h", (max(-32768, min(32767, round(times * s))) if n < loud else s
                                 for n, s in enumerate(samples)))
     if sys.byteorder == "big":
         samples.byteswap()
@@ -152,7 +154,7 @@ class TestTheRealProgram(unittest.TestCase):
             with self.subTest(clipped=name):
                 folder = root / f"clipped-{name.replace(' ', '-')}"
                 wav = folder.with_suffix(".wav")
-                _too_loud(source, wav, until_s=until_s)
+                _copy(source, wav, 30, until_s=until_s)
                 document = timegrapher.record(self.cmd, folder, position="DU", seconds=45, audio_file=str(wav))
                 self.assertAlmostEqual(reading.clipped_share_of_take(document), of_the_take, delta=0.02)
                 self.assertEqual(runs.first_rate(document), 28800)          # its rate is found all the same
@@ -250,6 +252,45 @@ class TestTheRealProgram(unittest.TestCase):
         # The take itself is as it is without a live file: the report still reads it.
         report = timegrapher.session(self.cmd, folder)
         self.assertEqual(len(report["readings"]), 1)
+
+    def test_a_takes_sound_is_read_while_it_records_and_the_take_starts_again(self):
+        # 1.0.0. The bridge sets a stand's microphone by the sound of the take itself, read from
+        # the file the real program is writing, and once it changed anything the take starts again
+        # in the same folder. Here a recording played at its real speed stands for the watch, and
+        # a made-up microphone has its automatic gain on. The take that was ended cannot be
+        # removed, as when another program holds its file: the report is of the other alone.
+        root = Path(self._tmp.name)
+        source, wav, folder = root / "again.wav", root / "again-quieter.wav", root / "again"
+        timegrapher.synth(self.cmd, source, seconds=30)
+        _copy(source, wav, 0.3)
+        asked, controls = [], {"automatic": True, "level_db": 3.0, "lowest_db": -12.0, "highest_db": 23.0,
+                               "hardware": True}
+
+        def windows(what, _, *level):
+            asked.append((what, *level))
+            controls["automatic"] = controls["automatic"] and what != "automatic-off"
+            return dict(controls)
+
+        setting = gain.Setting("wasapi:{made-up}", folder, 30)
+        with mock.patch.object(gain, "_ask_windows", windows), mock.patch.object(cli, "say", lambda _: None), \
+                mock.patch.object(timegrapher, "clear", lambda _: None):
+            began = time.monotonic()
+            payload = cli._measure(config.Settings(), self.cmd, folder, position="DU", seconds=30, setting=setting,
+                                   audio_file=str(wav), real_time=True, live_file=folder / "live.json",
+                                   work_order_id="o-1", watch_item_id="w-1", reading_key="take-again-test",
+                                   measured_at="2026-11-13T15:00:00+00:00")
+            took = time.monotonic() - began
+        self.assertEqual(asked, [("read",), ("automatic-off",), ("read",)])
+        self.assertEqual((setting.how, setting.takes, setting.clips), (gain.SET, 2, False), setting.note())
+        self.assertGreaterEqual(setting.listens, 5)               # its first 15 seconds, two at a time
+        self.assertLess(took, 30 + 12)
+        self.assertTrue(payload["watch_heard"])
+        self.assertNotIn("clipped_fraction", payload)
+        # Reading the file did not stop the program packing it away.
+        self.assertEqual(sorted(path.name for path in folder.glob("*/audio-001.*")), ["audio-001.flac", "audio-001.wav"])
+        self.assertEqual(len(timegrapher.session(self.cmd, folder)["readings"]), 1)
+        timegrapher.clear(folder)
+        self.assertEqual(list(folder.iterdir()), [])
 
     def test_a_take_on_a_microphone_that_is_not_there_says_it_is_missing(self):
         # 0.9.7: a stand whose microphone is unplugged. Open Timegrapher 1.2.0 stops at once
@@ -436,7 +477,7 @@ class TestARealPowerReserveTest(unittest.TestCase):
             root = Path(tmp)
             timegrapher.synth(cmd, root / "synthetic.wav", seconds=40)
             wav = root / "clipped.wav"
-            _too_loud(root / "synthetic.wav", wav)
+            _copy(root / "synthetic.wav", wav, 30)
             settings = config.Settings(server="https://example.invalid", runs_dir=str(root / "runs"))
             request = {"id": "77777777-7777-4777-8777-777777777777", "reading_key": "run-" + "c" * 32,
                        "position": "DU", "station": "stand-1", "lift": 53.0, "label": "TST-3003_w1"}

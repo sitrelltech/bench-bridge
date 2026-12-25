@@ -106,6 +106,7 @@ its `check`) and app.md (Power Reserve, power-reserve.json), and for
 `--stop-file` Timegrapher v1.1.0's `record --help` and docs/reference/long-runs.md.
 """
 
+import contextlib
 import copy
 import errno
 import json
@@ -617,15 +618,7 @@ def start(settings: config.Settings, cmd: list, request: dict, *, audio_file: st
               position=request["position"], folder=str(folder), lift=request.get("lift"),
               label=request["label"], started_at=datetime.now(timezone.utc).isoformat(),
               phase=FIRST_READ, audio_file=audio_file)
-    read_dir = run.bridge_dir / FIRST_READ_DIR
-    read_dir.mkdir(parents=True, exist_ok=True)
-    # The first read: one ordinary take on Auto, in a folder of its own, kept with the run.
-    args = ["record", str(read_dir), "--position", run.position, "--seconds", str(FIRST_READ_S),
-            "--json", "--live", str(run.bridge_dir / FIRST_LIVE_FILE)]
-    args += _input(station, audio_file)
-    if run.lift is not None:
-        args += ["--lift", timegrapher.lift_words(run.lift)]
-    _launch(run, cmd, args, FIRST_FILE, FIRST_ERROR_FILE)
+    _first_read(run, cmd, station)
     # A first read with no state file would be followed by nothing, and no recorder would
     # start. Refused, the read is ended, the run's new folders are removed (left behind,
     # prune never saw them: they have no state file), and the run is said not to have
@@ -639,6 +632,41 @@ def start(settings: config.Settings, cmd: list, request: dict, *, audio_file: st
         if made.parent == root and made.is_dir() and not made.is_symlink():
             shutil.rmtree(made, ignore_errors=True)
     raise RunError(f"The run's state could not be written ({refused}).", _refused_code(refused)) from None
+
+
+def _first_read(run: Run, cmd: list, station: dict) -> None:
+    """Start a run's first read: one ordinary take on Auto, in a folder of its own, kept with
+    the run."""
+    read_dir = run.bridge_dir / FIRST_READ_DIR
+    read_dir.mkdir(parents=True, exist_ok=True)
+    args = ["record", str(read_dir), "--position", run.position, "--seconds", str(FIRST_READ_S),
+            "--json", "--live", str(run.bridge_dir / FIRST_LIVE_FILE)]
+    args += _input(station, run.audio_file)
+    if run.lift is not None:
+        args += ["--lift", timegrapher.lift_words(run.lift)]
+    _launch(run, cmd, args, FIRST_FILE, FIRST_ERROR_FILE)
+
+
+def end_first_read(run: Run) -> None:
+    """End a run's first read and remove it, for another in its place (1.0.0): its microphone
+    was set while it listened (gain.py), and only a take of one loudness is read."""
+    end(run)
+    timegrapher.clear(run.bridge_dir / FIRST_READ_DIR)
+    with contextlib.suppress(OSError):          # the new read replaces it all the same
+        (run.bridge_dir / FIRST_LIVE_FILE).unlink()
+
+
+def first_read_again(settings: config.Settings, cmd: list, run: Run) -> None:
+    """Start a run's first read anew once the one before was ended (end_first_read). Raises
+    RunError, TimegrapherError or OSError when it cannot start, and nothing listens then."""
+    station = station_for(settings, run.station)
+    if station is None:
+        raise RunError(f"This bench has no station {run.station!r} now.", "no_station")
+    _first_read(run, cmd, station)
+    refused = _first_save(run)
+    if refused is not None:
+        end(run)
+        raise RunError(f"The run's state could not be written ({refused}).", _refused_code(refused))
 
 
 def begin_recording(settings: config.Settings, cmd: list, run: Run) -> int:
@@ -793,7 +821,7 @@ def _spawn(argv: list, out, err):
 
 # ─────────────────────────── While it runs, and after ───────────────────────────
 
-def summary(run: Run, *, own_trend: bool = True) -> dict | None:
+def summary(run: Run, *, own_trend: bool = True, settling: bool = False) -> dict | None:
     """The run's summary right now, from Timegrapher's live file (live.py): the
     latest reading and, since 0.8.0, the run's own trend (trend.py) in place of
     Timegrapher's list, which keeps only the last few minutes in full: the last
@@ -820,11 +848,15 @@ def summary(run: Run, *, own_trend: bool = True) -> dict | None:
     and with no trend: the run's own trend starts with the recording.
 
     Since 0.9.9 every summary of the recording also says the share of the first read's beats
-    that clipped, where any worth noting did, beside the latest reading's own."""
+    that clipped, where any worth noting did, beside the latest reading's own. While the first
+    read's microphone is being set (`settling`, 1.0.0: gain.Setting) the read's own share is left
+    out: it is being seen to, so nobody else need."""
     if run.first_reading:
         out = live.summary_from_timegrapher(live.read_document(run.bridge_dir / FIRST_LIVE_FILE))
         if out is not None:
             out.update(done=False, trend=[])
+            if settling:
+                out.pop("clipped_fraction", None)
         return out
     document = live.read_document(run.bridge_dir / LIVE_FILE)
     out = live.summary_from_timegrapher(document)

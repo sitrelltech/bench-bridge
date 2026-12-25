@@ -29,9 +29,10 @@ readings.
 - **Power Reserve Tests.** Started in the back office, a test records until the watch stops,
   up to 80 hours, and the bridge posts how long the watch ran and a table of each hour. With
   Timegrapher 1.1.0 or later a test can be stopped early and keeps the hours so far.
-- **Sound that clips.** Where a watch was too loud for its microphone the bridge says so, at
-  the bench and with the figures it sends: an amplitude read from cut-off ticks is off (see
-  "Sound that clips").
+- **The microphone's level.** The bridge sets each stand's microphone for the watch on it as a
+  reading begins, so that its sound does not clip: an amplitude read from cut-off ticks is off.
+  Where it clips all the same the bridge says so, at the bench and with the figures it sends
+  (see "Sound that clips").
 
 Update the bridge BEFORE Timegrapher: it is written to read the Timegrapher it knows and the
 one after it.
@@ -168,6 +169,9 @@ stand, dial up, before asking, and keep the bench quiet while it listens.
   outside what the server keeps (an amplitude past 400 degrees, read with too high a lift
   angle, say) is left out, never moved to the bound, here and in a Power Reserve Test's
   summary: the server drops a whole view or summary that holds one.
+- **Its microphone is set** (1.0.0) for the watch in the first seconds, and where that changed
+  anything the 80 seconds start again (see "Sound that clips"). The live view says nothing of
+  clipping until that is done.
 - **Cancel:** when staff cancel a request the bridge stops listening within a couple of
   seconds and nothing is stored.
 - **A microphone that is not there** (0.9.7): when Timegrapher stops with an error and its list
@@ -208,9 +212,11 @@ hours pass.
   lock another rate and end the test "stopped" while the watch still ran (Timegrapher issue
   #2496). A rate held wrong would spoil the whole run, so a first read that heard no regular
   beat, or heard only 72,000 bph (what a timing microphone's own 1 kHz line reads as with no
-  watch on the stand, Timegrapher #2112), records nothing: the test fails as `no_rate`. One
-  whose sound clipped says so in the bridge's window (see "Sound that clips"), and the test
-  records all the same. While the first read listens its latest figures are sent. The run time
+  watch on the stand, Timegrapher #2112), records nothing: the test fails as `no_rate`. The
+  stand's microphone is set as they begin (1.0.0), which can start them again, and stays as it is
+  then for the whole test. A first read whose sound clips all the same says so in the bridge's
+  window (see "Sound that clips"), and the test records. While the first read listens its latest
+  figures are sent. The run time
   counts from the recorder's first beat, about a minute after the start. Keep the bench quiet
   in those first 45 seconds: with Open Timegrapher 1.2 a test held at a rate the watch does not
   beat at shows no figures at all, and is started again (see "Moving to Open Timegrapher 1.2").
@@ -320,7 +326,8 @@ hears ("a watch, 28,800 bph, 290 degrees" or "no watch"), so two microphones of 
 Windows names alike, are told apart by where the watch is. Type the number of the one that hears
 the watch, or press Enter to listen again. `check` listens to every stand's microphone the same
 way, at once, for a look before a test. Listening needs the microphones, so close the running
-bridge first; each short take is deleted after.
+bridge first; each short take is deleted after. These only listen: they say where the sound
+clips and set no microphone.
 
 Close Timegrapher's own app (Open Timegrapher, from 1.2.0) while tests run, or any other
 program that listens to a stand's microphone: a recording that starts on a microphone another
@@ -347,7 +354,48 @@ afterwards repairs nothing already recorded (Timegrapher's user guide, chapter 3
 microphones have an automatic gain that is on again each time they get power, and it can turn a
 watch up that far.
 
-Since 0.9.9 the bridge says it, as "sound clipped on 67% of beats":
+### The bridge sets the microphone
+
+Since 1.0.0 the bridge sets the stand's microphone itself as a take begins: a Read from Bench, a
+reading by hand, and a Power Reserve Test's first 45 seconds.
+
+1. Its automatic gain is turned off, where it has one that is on. The bridge never turns one on.
+2. Its level is turned down until the watch no longer clips: 12 dB at a time while the sound
+   clips, and to a peak of 10 dB under full scale when it is only just short of it. For a watch
+   that is then too quiet to time well it comes back up, never past the level the bridge found
+   it at. A level that is right is left as it was, over a wide range.
+
+It listens to the sound of the take itself, in the first 20 seconds, which Timegrapher leaves out
+of its reading (the first half of a take shorter than 40). When it changed anything the take
+starts again, a few seconds after it began, and is listened to once more: Timegrapher learns the
+watch's sound from the first seconds, and can lose the watch when they are much louder than the
+rest. So what is read was recorded at one level from beginning to end. A level that suits one
+watch suits most, so most takes need nothing: they last as long as they ever did, and the
+microphone is opened once. After three times the next take stands, whatever it sounds like.
+
+- The window says what was changed: "Stand 1's microphone was set: level down 12 dB to 2 dB. The
+  80 seconds start again." The log has a line for each take, changed or not.
+- The level is Windows' own, the slider in the microphone's Properties, so it holds for every
+  program on the computer, and it stays where the last watch left it. A reading that heard no
+  watch puts it back where it was.
+- A microphone too quiet for a watch from the start is not turned up: that is yours to do, on the
+  same slider. Set by hand, the level is where the bridge finds it from then on.
+- A stand on "the default input" is left as it is, since that can be a headset as well as the
+  stand's microphone; `run` says so when it starts. Give the stand its own microphone
+  (`bench-bridge stations set`) and it is set like the others.
+- No microphone is touched while a Power Reserve Test records from it, or while a recording is
+  read in its place (`--file`), nor by `clock`, `selftest` and `stations`.
+- Where Windows will not show or change a microphone's controls the take goes on with it as it is,
+  and the log says why.
+
+`bench-bridge gain` shows each stand's microphone as it stands now, and the level it was found at
+where the bridge has turned it down. `bench-bridge gain off` leaves them all as they are from then
+on, and `bench-bridge gain on` sets them again. Start the bridge again after either.
+
+### Where it clips all the same
+
+A microphone can be too loud for a watch at the bottom of its range, or be left as it is. Since
+0.9.9 the bridge says it, as "sound clipped on 67% of beats":
 
 - after a reading, in its own line;
 - beside what each microphone hears, when `stations` listens;
@@ -360,8 +408,9 @@ sends"). When more than half the beats clipped the window also says where to loo
 microphone's level, and its automatic gain, which is the AGC box in the input's Properties in
 Windows' Sound control panel where the microphone has one.
 
-It is a warning and no more: the check or the test goes on and is posted as it was read, and
-the bridge changes no sound setting. `stations check` after a change shows whether it helped.
+It is a warning and no more: the check or the test goes on and is posted as it was read.
+`stations check` after a change shows whether it helped. What helps where the level cannot: the
+watch seated another way on its stand, or a microphone that takes more.
 
 ## Take a reading by hand
 
@@ -389,6 +438,7 @@ leave the rate with none. 50 seconds is the least that gives one.
 | `bench-bridge selftest` | A synthetic recording through the whole chain. Posts nothing |
 | `bench-bridge clock` | Measure the microphone's clock (20 minutes, once) |
 | `bench-bridge stations [list\|add\|set\|check\|remove]` | This bench's stands and their microphones (see Stations above) |
+| `bench-bridge gain [status\|on\|off]` | Each stand's microphone as it stands now, its level and its automatic gain; and whether the bridge sets them as a take begins (it does unless switched off, see "Sound that clips") |
 | `bench-bridge status` | What this bench is set up for. `--check` also asks the server |
 | `bench-bridge timegrapher [PATH]` | Which Timegrapher this bench runs, and whether it can stop a Power Reserve Test early. With the full path to another `timegrapher.exe`, it checks that program and uses it from now on; the token and everything else are kept. Restart the bridge afterwards |
 | `bench-bridge --version` | The version, the copyright line and the licence notice |
@@ -404,7 +454,7 @@ Both are for trying the chain out with no microphone.
 
 | Where | What |
 |---|---|
-| `%APPDATA%\bench-bridge\settings.json` | The server's address, this bench's name, where Timegrapher is, the microphone, the check's length and position |
+| `%APPDATA%\bench-bridge\settings.json` | The server's address, this bench's name, where Timegrapher is, the microphone, the check's length and position, and whether the bridge sets the stands' microphones |
 | `%APPDATA%\bench-bridge\token.bin` | The token, encrypted with Windows' own per-user protection. A copy of the file is useless to another user or computer |
 | `%APPDATA%\bench-bridge\handed.json` | The Power Reserve Tests the server handed to this computer in the last 30 days, written the moment a claim's answer is read: the bridge never fails one of these itself |
 | `%APPDATA%\bench-bridge\runs_folders.json` | The folders this computer has kept runs in, so one it cannot see for a moment (a drive unplugged, a share offline) is "cannot tell", never "no tests here" |
@@ -413,6 +463,7 @@ Both are for trying the chain out with no microphone.
 | `%LOCALAPPDATA%\bench-bridge\outbox\` | Readings not yet accepted by the server |
 | `%LOCALAPPDATA%\bench-bridge\refused\` | A reading the server will never accept, kept for a look |
 | `%LOCALAPPDATA%\bench-bridge\install_id` | This install's own id, sent with every call of `run`, so the server names as this computer's only the tests it took |
+| `%LOCALAPPDATA%\bench-bridge\levels.json` | For each microphone the bridge has turned down, the level it found it at and the one it left it at |
 | `%LOCALAPPDATA%\bench-bridge\unsent_fails.json` | A Power Reserve run's failure the server has not been told of yet (a start that failed, a recorder that ended with no result), sent on every round until it is, also after a restart |
 | `%LOCALAPPDATA%\bench-bridge\bridge.log` | What the bridge did. Never the token |
 | `%LOCALAPPDATA%\bench-bridge\bridge.lock` | The lock that keeps one bridge at a time. Windows lets go of it when the bridge ends, however it ends |
@@ -463,9 +514,13 @@ which no first read may take a rate from; one plays a 21,600 bph recording held 
 which from 1.2.0 reads no rate and names the rate heard; two read a recording made far too loud
 for its input, one as a check and one played back as a Power Reserve run, whose clipped share
 must reach the reading, the live view, the hour and the result; and one asks for a take on a microphone
-that is not there, which must say it is missing (it opens no microphone). `tests/test_run.py` holds `run`,
-`tests/test_live.py` the live view, `tests/test_power_reserve.py` the Power Reserve Tests and
-`tests/test_stand_in.py` the stand-in's own promises to the other tests.
+that is not there, which must say it is missing (it opens no microphone); and one plays a
+recording at its real speed while a made-up microphone is set: the bridge must be able to read
+the take's sound while the program writes it, and to start the take again in the same folder.
+`tests/test_run.py` holds `run`, `tests/test_live.py` the live view, `tests/test_power_reserve.py`
+the Power Reserve Tests, `tests/test_gain.py` the setting of the microphones and
+`tests/test_stand_in.py` the stand-in's own promises to the other tests. No test touches a real
+microphone: `tests/fake_winmic.py` stands in for the program that asks Windows, with made-up ones.
 
 ## Licence
 

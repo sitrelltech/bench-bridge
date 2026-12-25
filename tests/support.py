@@ -338,7 +338,7 @@ class Bench:
             "BENCH_BRIDGE_QUIET", "BENCH_BRIDGE_STARTUP_DIR", "FAKE_TG_SCENARIO", "FAKE_TG_SLOW_S",
             "FAKE_TG_ARGV_LOG", "FAKE_TG_PR_S", "FAKE_TG_HEARS", "FAKE_TG_VERSION", "FAKE_TG_BPH",
             "FAKE_TG_PR_ENDING", "FAKE_TG_HEARD_BPH", "FAKE_TG_DEVICES", "FAKE_TG_PR_START_S",
-            "FAKE_TG_CLIPPED", "FAKE_TG_PR_CLIPPED")
+            "FAKE_TG_CLIPPED", "FAKE_TG_PR_CLIPPED", "FAKE_TG_PACE", "FAKE_MICS", "BENCH_BRIDGE_WINMIC_CMD")
 
     def __enter__(self):
         from bench_bridge import cli, timegrapher
@@ -359,8 +359,10 @@ class Bench:
         for key in ("FAKE_TG_SCENARIO", "FAKE_TG_SLOW_S", "BENCH_BRIDGE_STARTUP_DIR", "FAKE_TG_PR_S",
                     "FAKE_TG_HEARS", "FAKE_TG_VERSION", "FAKE_TG_BPH", "FAKE_TG_PR_ENDING",
                     "FAKE_TG_HEARD_BPH", "FAKE_TG_DEVICES", "FAKE_TG_PR_START_S",
-                    "FAKE_TG_CLIPPED", "FAKE_TG_PR_CLIPPED"):
+                    "FAKE_TG_CLIPPED", "FAKE_TG_PR_CLIPPED", "FAKE_TG_PACE", "FAKE_MICS"):
             os.environ.pop(key, None)
+        # 1.0.0: in every test, so none ever touches a real microphone's level (fake_winmic.py).
+        os.environ["BENCH_BRIDGE_WINMIC_CMD"] = json.dumps([sys.executable, str(TESTS / "fake_winmic.py")])
         timegrapher._CAN_STOP.clear()           # each test says which Timegrapher it has
         self.argv_log = root / "timegrapher-argv.jsonl"
         os.environ["FAKE_TG_ARGV_LOG"] = str(self.argv_log)
@@ -372,6 +374,8 @@ class Bench:
         from bench_bridge import cli, timegrapher
         cli._interactive, cli._ask = self._interactive, self._ask
         cli._pause = self._pause
+        while cli._being_set:                   # a bridge that ended takes these with it
+            cli._being_set.popitem()[1].finish(True)
         timegrapher.WATCH_EVERY_S = self._watch_every
         timegrapher._CAN_STOP.clear()
         logger = logging.getLogger("bench_bridge")
@@ -395,6 +399,24 @@ class Bench:
         if not self.argv_log.is_file():
             return []
         return [json.loads(line) for line in self.argv_log.read_text("utf-8").splitlines() if line]
+
+    def microphones(self, **changes) -> None:
+        """Give this computer made-up microphones (1.0.0; fake_winmic.py says what each has),
+        or change some of one's: microphones(mic_a={...}). Windows' id of `mic_a` is
+        {mic_a}, and Timegrapher's wasapi:{mic_a}."""
+        import fake_winmic
+        os.environ["FAKE_MICS"] = str(self.root / "microphones.json")
+        found = fake_winmic.microphones()
+        for name, given in changes.items():
+            found.setdefault("{" + name + "}", {
+                "automatic": None, "level_db": 0.0, "lowest_db": -12.0, "highest_db": 23.0, "step_db": 1.0,
+                "hardware": True, "watch_dbfs": -10.0, "noise_dbfs": -75.0}).update(given)
+        fake_winmic.keep(found)
+
+    def microphone(self, name) -> dict:
+        """One of them as it stands now."""
+        import fake_winmic
+        return fake_winmic.microphones()["{" + name + "}"]
 
     def takes(self) -> list:
         folder = self.data / "takes"

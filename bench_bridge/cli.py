@@ -18,6 +18,9 @@
     bench-bridge stations [list|add|set|check|remove]
                             this bench's stands and their microphones (0.6.0; set
                             and check, and picking a microphone by ear, 0.6.1)
+    bench-bridge gain [status|on|off]
+                            whether the bridge sets a stand's microphone as a take
+                            begins, so that the watch does not clip (1.0.0)
     bench-bridge status     show what this bench is set up for
 
 Exit codes: 0 done; 1 failed; 2 wrong usage or something to choose; 3 the reading
@@ -43,8 +46,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import (CONTRACT, LICENCE_NOTICE, __version__, backoffice, config, live, lock, outbox, reading, runs,
-               timegrapher)
+from . import (CONTRACT, LICENCE_NOTICE, __version__, backoffice, config, gain, live, lock, outbox, reading,
+               runs, timegrapher)
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_KEPT = 0, 1, 2, 3
 log = logging.getLogger("bench_bridge")
@@ -67,10 +70,13 @@ _REQUEST_KEY_RE = re.compile(r"\A[A-Za-z0-9_-]{8,64}\Z")
 _REQUEST_ID_RE = re.compile(r"\A[0-9a-fA-F-]{8,64}\Z")
 STARTUP_FILE = "bench-bridge.cmd"
 # 0.9.9: said beside the share where most of the beats clipped (reading.mostly_clipped): what
-# clipping moves, and where to look. The bridge only says it, and changes no sound setting. The
+# clipping moves, and where to look. Since 1.0.0 the bridge sets a stand's microphone itself as a
+# take begins (gain.py), so this is for what it could not put right or was told to leave. The
 # place is the one Timegrapher's user guide names (chapter 3, Automatic Gain).
 WHERE_TO_LOOK = ("Clipping moves the amplitude and the beat error: look at the microphone's level and "
                  "its automatic gain (the AGC box in its Properties in Windows' Sound control panel).")
+SET_IN_A_TAKE = ("The bridge sets a stand's microphone as each take begins, so there is nothing to do "
+                 "about the clipping now.")
 _pause = time.sleep         # tests replace it, so a waiting loop takes no time
 
 
@@ -251,20 +257,76 @@ def _prune(settings: config.Settings) -> None:
 
 
 def _measure(settings: config.Settings, cmd: list, folder: Path, *, position: str, seconds: int,
-             audio_file: str = "", real_time: bool = False, live_file=None, watch=None,
-             lift=None, **ids) -> dict:
+             setting: gain.Setting | None = None, audio_file: str = "", real_time: bool = False,
+             live_file=None, watch=None, lift=None, indent: str = "", **ids) -> dict:
     """Record one take into a fresh folder and translate Timegrapher's report.
     `watch` is called about once a second while Timegrapher works (see
     timegrapher._run); returning False stops the take. `live_file` is where
     Timegrapher keeps its latest readings meanwhile. `lift` is the movement's
-    lift angle, or None for Timegrapher's default."""
-    device = "" if audio_file else settings.device
-    timegrapher.record(cmd, folder, position=position, seconds=seconds,
-                       device=device, audio_file=audio_file,
-                       real_time=real_time, live_file=live_file, watch=watch, lift=lift,
-                       stand=_stand_on(settings, device))
-    report = timegrapher.session(cmd, folder, watch=watch)
-    return reading.from_timegrapher({}, report, position=position, seconds=seconds, **ids)
+    lift angle, or None for Timegrapher's default. `setting` (1.0.0, _setting) sets the
+    take's microphone as it begins, and the take starts again when that changed anything,
+    which is said, `indent` before it. With none there is no microphone to set."""
+    device, heard, called_off = "" if audio_file else settings.device, False, False
+    setting = setting or gain.Setting("", folder, seconds)
+
+    def go_on() -> bool:
+        nonlocal called_off
+        called_off = watch is not None and watch() is False
+        return not called_off and not setting.again
+
+    try:
+        while True:
+            setting.begin()
+            try:
+                timegrapher.record(cmd, folder, position=position, seconds=seconds,
+                                   device=device, audio_file=audio_file,
+                                   real_time=real_time, live_file=live_file, watch=go_on, lift=lift,
+                                   stand=_stand_on(settings, device))
+            except timegrapher.Stopped:
+                if called_off:
+                    raise
+            if not setting.again:
+                break
+            _say_set(setting, indent)
+            timegrapher.clear(folder)
+        report = timegrapher.session(cmd, folder, watch=watch)
+        payload = reading.from_timegrapher({}, report, position=position, seconds=seconds, **ids)
+        heard = payload["watch_heard"]
+        return payload
+    finally:
+        _say_setting(setting.finish(heard), indent)
+
+
+def _setting(settings: config.Settings, device: str, folder: Path, seconds: int, *,
+             but: str = "") -> gain.Setting:
+    """What sets the microphone `device` as a take of `seconds` into `folder` begins (1.0.0). It
+    leaves it alone when the bench wants that (`bench-bridge gain off`), and when a Power Reserve
+    Test other than `but` (the one starting now, by its id) records from it: a level that moves
+    in a recording would move that test's figures."""
+    stand = _stand_on(settings, device)
+    sets = settings.adjust_gain and not any(
+        run.id != but and runs.busy(run)
+        and (runs.station_for(settings, run.station) or {}).get("device") == device
+        for run in runs.active(settings))
+    return gain.Setting(device if sets else "", folder, seconds,
+                        f"{stand}'s microphone" if stand else "The microphone")
+
+
+def _say_set(setting: gain.Setting, before: str = "") -> None:
+    """A take's microphone was changed, so the take starts again: at the bench and in the log."""
+    log.info("%s", setting.note())
+    say(f"{before}{setting.microphone} was set: {setting.changes()}. The {setting.seconds:g} seconds "
+        "start again.")
+
+
+def _say_setting(setting: gain.Setting, before: str = "") -> None:
+    """How the microphone of a take that stood was, once that is over: always in the log, and at
+    the bench where something could not be helped."""
+    if setting.how == gain.LEFT_ALONE:
+        return
+    log.info("%s", setting.note())
+    if setting.words():
+        say(before + setting.words())
 
 
 def _stand_on(settings: config.Settings, device: str) -> str:
@@ -412,7 +474,7 @@ def cmd_setup(args) -> int:
         shop=str(hello.get("shop") or ""), timegrapher=path.strip('"'), device=device or "",
         position=old.position, seconds=args.seconds or old.seconds, keep_days=old.keep_days,
         stations=stations, runs_dir=runs_dir,
-        keep_run_days=old.keep_run_days).check()
+        keep_run_days=old.keep_run_days, adjust_gain=old.adjust_gain).check()
     config.save_token(token)
     config.save_settings(settings)
     if args.token_file and not args.keep_token_file:
@@ -487,8 +549,10 @@ def cmd_read(args) -> int:
     say(f"Listening for {seconds} seconds ({_how(position, lift)}). Keep the bench quiet.")
     try:
         with _bench_lock():
+            folder = _take_folder(label, key)
             payload = _measure(
-                settings, cmd, _take_folder(label, key), position=position, seconds=seconds,
+                settings, cmd, folder, position=position, seconds=seconds,
+                setting=_setting(settings, "" if args.file else settings.device, folder, seconds),
                 audio_file=args.file or "", real_time=bool(args.file and args.real_time),
                 lift=lift, work_order_id=order["id"], watch_item_id=watch["id"],
                 reading_key=key, measured_at=datetime.now(timezone.utc).isoformat())
@@ -885,12 +949,15 @@ def _do_request(client: backoffice.Client, settings: config.Settings, cmd: list,
     label = f"{asked['display_id']}_w{asked['number'] or 0}"
     folder = _take_folder(label, key)
     live_file = folder / "live.json" if send_live else None
+    setting = _setting(settings, "" if audio_file else settings.device, folder, asked["seconds"])
     sent = {"live": None, "refused": False}
 
     def still_listening() -> bool:
         # The live view rides the same call. It is a view: a file that is not there
         # yet, or a server that will not take it, never stops the take.
         view = live.read(live_file) if live_file is not None and not sent["refused"] else None
+        if view is not None and setting.settling:
+            view.pop("clipped_fraction", None)       # 1.0.0: it is being seen to
         if view is not None and view == sent["live"]:
             view = None          # nothing new since the last call
         try:
@@ -907,8 +974,8 @@ def _do_request(client: backoffice.Client, settings: config.Settings, cmd: list,
     try:
         payload = _measure(
             settings, cmd, folder, position=asked["position"], seconds=asked["seconds"],
-            audio_file=audio_file, real_time=real_time, live_file=live_file,
-            watch=still_listening, lift=asked["lift"],
+            setting=setting, audio_file=audio_file, real_time=real_time, live_file=live_file,
+            watch=still_listening, lift=asked["lift"], indent="         ",
             work_order_id=asked["work_order_id"], watch_item_id=asked["watch_item_id"],
             reading_key=key, measured_at=datetime.now(timezone.utc).isoformat())
     except timegrapher.Stopped:
@@ -994,7 +1061,8 @@ def _start_run(client: backoffice.Client, settings: config.Settings, cmd: list, 
     """Start a Power Reserve Test and return at once: since 0.9.0 its first read,
     which finds the beat rate its recorder then holds. The run is watched on every
     round of `run` (_supervise), which starts the recorder once the first read
-    ends, so the bench keeps answering while the watch runs down."""
+    ends, so the bench keeps answering while the watch runs down. Its station's
+    microphone is set as that first read begins (1.0.0), and never while it records."""
     asked = _checked_run(request)
     if asked is None:
         rid = request.get("id")
@@ -1017,6 +1085,9 @@ def _start_run(client: backoffice.Client, settings: config.Settings, cmd: list, 
         _fail_run(client, asked["id"], "timegrapher_missing")
         return
     station = runs.station_for(settings, run.station) or {}
+    _being_set[run.id] = _setting(settings, "" if audio_file else str(station.get("device") or ""),
+                                  run.bridge_dir / runs.FIRST_READ_DIR, runs.FIRST_READ_S,
+                                  but=run.id).begin()
     log.info("run %s: started, %s%s, station %s, %s, lift %s", run.id, asked["display_id"], which,
              run.station, run.position, run.lift)
     say(f"{_stamp()} {asked['display_id']}{which}: {asked['words']}. Power Reserve Test started on "
@@ -1024,6 +1095,37 @@ def _start_run(client: backoffice.Client, settings: config.Settings, cmd: list, 
         "seconds to find the watch's beat rate, then it records at that rate until the watch stops, "
         "up to 80 hours. Leave the watch on the stand and keep the bench quiet.")
     runs.awake(True)
+
+
+_being_set = {}         # run id -> what sets its microphone while its first read listens (1.0.0)
+
+
+def _first_read_over(run, watch_heard: bool) -> None:
+    setting = _being_set.pop(run.id, None)
+    if setting is not None:
+        _say_setting(setting.finish(watch_heard), f"{_stamp()} ")
+
+
+def _first_read_again(client: backoffice.Client, settings: config.Settings, cmd, run) -> bool:
+    """A run's microphone was changed while its first read listened (1.0.0): the read starts
+    again, and is listened to from its first second as the one before it was. One that cannot
+    start fails the test, as at its start. Returns whether it listens."""
+    setting = _being_set[run.id]
+    _say_set(setting, f"{_stamp()} ")
+    runs.end_first_read(run)
+    setting.begin()
+    try:
+        runs.first_read_again(settings, cmd, run)
+    except (runs.RunError, timegrapher.TimegrapherError, OSError) as exc:
+        reason = exc.code if isinstance(exc, runs.RunError) else "timegrapher_missing"
+        log.warning("run %s: its first read could not start again, %s", run.id, reason)
+        say(f"{_stamp()} {run.label or 'A Power Reserve Test'}: the first read could not start again "
+            f"({exc}). Nothing is recording.")
+        _first_read_over(run, False)
+        if _fail_run(client, run.id, reason):
+            runs.finish(run, "failed")
+        return False
+    return True
 
 
 def _begin_recording(client: backoffice.Client, settings: config.Settings, cmd, run) -> bool:
@@ -1041,6 +1143,7 @@ def _begin_recording(client: backoffice.Client, settings: config.Settings, cmd, 
         except runs.NotYet:
             return False                 # its document cannot be read this instant: next round
         except runs.RunError as exc:
+            _first_read_over(run, False)
             reason = exc.code
             log.warning("run %s: no recording after the first read, %s", run.id, exc.code)
             advice = {"no_rate": " Check that the watch is wound and on the stand, and start the "
@@ -1053,10 +1156,12 @@ def _begin_recording(client: backoffice.Client, settings: config.Settings, cmd, 
             say(f"{_stamp()} {run.label or 'A Power Reserve Test'}: {exc} Nothing is recording.{advice}"
                 f"{_clipped_sentence(run.first_clipped)}")
         except (timegrapher.TimegrapherError, OSError) as exc:
+            _first_read_over(run, False)
             reason = "timegrapher_missing"
             log.warning("run %s: the recorder could not start after the first read", run.id)
             say(f"{_stamp()} The recorder could not be started ({exc}).")
         else:
+            _first_read_over(run, True)
             log.info("run %s: the first read found %s bph; recording at that rate", run.id, rate)
             say(f"{_stamp()} {run.label or 'A Power Reserve Test'}: {rate:,} bph found in the first "
                 f"{runs.FIRST_READ_S} seconds. Recording at that rate until the watch stops."
@@ -1069,6 +1174,7 @@ def _begin_recording(client: backoffice.Client, settings: config.Settings, cmd, 
 
 def _end_run(run, state: str, words: str) -> None:
     runs.end(run)
+    _first_read_over(run, False)
     runs.finish(run, state)
     log.info("run %s: %s", run.id, state)
     say(f"{_stamp()} {run.label or 'A Power Reserve Test'}: {words}")
@@ -1140,8 +1246,8 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
 
     Since 0.9.4 `run` watches the tests on this computer whatever became of its stations
     report (_rounds). With start_recorders off (two stations on one microphone now), no
-    recorder is started after a first read: one on the default input could record another
-    stand's watch. Everything else goes on, and a failure decided before is still told.
+    recorder is started after a first read, nor a first read again (1.0.0): one on the default
+    input could record another stand's watch. Everything else goes on, and a failure decided before is still told.
     Returns whether any recorder still runs (the computer is then kept awake)."""
     takes = takes if takes is not None else {}
     recording = False
@@ -1162,6 +1268,10 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
     for run in active:
         if runs.retry_ending(run):
             continue                            # its ending is known; only keeping it is left (0.8.5)
+        setting = _being_set.get(run.id) if run.first_reading else None
+        if setting is not None and setting.again and cmd is not None and start_recorders:
+            recording = _first_read_again(client, settings, cmd, run) or recording
+            continue
         if runs.running(run):
             recording = True
             # The pace is the state file's, and this process's own memory of it: a state
@@ -1171,9 +1281,10 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
             due = max(run.sent_summary_at, _summary_sent.get(run.id, 0.0))
             if not force and _waits(due, time.time(), every):
                 continue
+            summary = runs.summary(run, own_trend=takes.get("own_trend") is True,
+                                   settling=setting is not None and setting.settling)
             try:
-                answer = client.run_summary(run.id, runs.summary(run, own_trend=takes.get("own_trend") is True),
-                                            stoppable=runs.stoppable(run, cmd))
+                answer = client.run_summary(run.id, summary, stoppable=runs.stoppable(run, cmd))
             except backoffice.Unreachable:
                 continue
             except backoffice.ServerError as exc:
@@ -1502,6 +1613,11 @@ def cmd_run(args) -> int:
                 say(f"Watching {len(left)} Power Reserve Test(s) started before; their results are sent "
                     "when each one ends.")
             runs.prune(settings)
+        alone = [station["name"] for station in config.stations_of(settings) if not station.get("device")]
+        if alone and settings.adjust_gain and sys.platform == "win32":
+            say(f"{alone[0]} listens to the default input, which can be any microphone, so its level is "
+                "left as it is. To have the bridge set it for each watch, give the stand its own: "
+                f"bench-bridge stations set {config.stations_of(settings)[0]['key']}")
         say("Leave this window open. Close it, or press Ctrl+C, to stop.")
         try:
             return _serve(client, settings, cmd, wait=_poll_wait(hello), polls=args.polls,
@@ -1697,6 +1813,7 @@ def cmd_status(args) -> int:
     say(f"  Timegrapher  {settings.timegrapher or '-'}")
     say(f"  Microphone   {settings.device or 'the default input'}")
     say(f"  Each check   {settings.seconds} seconds, {settings.position}")
+    say(f"  Gain         {GAIN_WORDS[settings.adjust_gain]}")
     say(f"  Token        {'saved' if config.token_path().is_file() else 'NOT saved: run setup'}")
     say(f"  Waiting      {len(outbox.waiting())} reading(s) not yet accepted by the server")
     stations = ", ".join(f"{s['name']} ({s['position']}, {s.get('device') or 'default input'})"
@@ -1838,14 +1955,16 @@ def _heard_words(result) -> str:
     return words + (f", {clipped}" if clipped else "")
 
 
-def _say_where_to_look(heard: dict) -> None:
-    """After the microphones listened to are listed: where to look, once, when most beats
-    clipped on any of them (0.9.9)."""
-    if any(reading.mostly_clipped(result.get("clipped")) for result in heard.values()):
-        say(WHERE_TO_LOOK)
+def _say_of_clipping(heard: dict, sets: bool) -> None:
+    """After the microphones listened to are listed, once, when most beats clipped on any of
+    them: where to look (0.9.9), or that there is nothing to do, where the bench has the bridge
+    set its microphones (`sets`, 1.0.0) and it can set these."""
+    clipped = [device for device, result in heard.items() if reading.mostly_clipped(result.get("clipped"))]
+    if clipped:
+        say(SET_IN_A_TAKE if sets and all(gain.endpoint_of(device) for device in clipped) else WHERE_TO_LOOK)
 
 
-def _pick_microphone(cmd: list, found: list, taken: set, stand: str) -> str:
+def _pick_microphone(cmd: list, found: list, taken: set, stand: str, sets: bool) -> str:
     """By hand (0.6.1): the microphones no other stand has, each with what it hears
     over LISTEN_SECONDS, and the one the person picks by number. Since 0.6.2 it
     listens when the person says the watch is on, and Enter listens again: a listen
@@ -1871,7 +1990,7 @@ def _pick_microphone(cmd: list, found: list, taken: set, stand: str) -> str:
         for number, mic in enumerate(choices, start=1):
             mark = " (default)" if mic.get("is_default") else ""
             say(f"  {number}. {mic.get('name')}{mark}: {_heard_words(heard.get(str(mic.get('id'))))}")
-        _say_where_to_look(heard)
+        _say_of_clipping(heard, sets)
         if not any(result.get("heard") for result in heard.values()):
             say(f"None of them heard a watch: check that the watch is ticking and sits still on "
                 f"{stand}'s microphone.")
@@ -1966,7 +2085,7 @@ def cmd_stations(args) -> int:
         for station, device in said:
             mic = _mic_name(found, device) if found else (device or "the default input")
             say(f"  {station['name']} ({station['position']}, {mic}): {_heard_words(heard.get(device))}")
-        _say_where_to_look(heard)
+        _say_of_clipping(heard, settings.adjust_gain)
         trouble = microphone_trouble(cmd, stations)
         if trouble:
             raise Stop(trouble, EXIT_USAGE)
@@ -1981,7 +2100,7 @@ def cmd_stations(args) -> int:
                 raise Stop("Name the stand's microphone with --device, its id from "
                            "`bench-bridge stations` (Microphones Timegrapher sees).", EXIT_USAGE)
             taken = {station.get("device") or _default_id(found) for station in stations}
-            device = _pick_microphone(cmd, found, taken, "the new stand")
+            device = _pick_microphone(cmd, found, taken, "the new stand", settings.adjust_gain)
         _check_microphone(found, stations, None, device)
         key = args.key or _next_key(stations)
         new = {"key": key, "name": " ".join((args.name or "").split())[:40] or key,
@@ -1998,7 +2117,7 @@ def cmd_stations(args) -> int:
                            "stations`), or its position with --position.", EXIT_USAGE)
             taken = {other.get("device") or _default_id(found)
                      for n, other in enumerate(stations) if n != index}
-            device = _pick_microphone(cmd, found, taken, station["name"])
+            device = _pick_microphone(cmd, found, taken, station["name"], settings.adjust_gain)
         if device is not None:
             _check_microphone(found, stations, index, device)
             station["device"] = device
@@ -2021,6 +2140,42 @@ def cmd_stations(args) -> int:
     say(f"Stations of the bench '{settings.bench_name or 'this bench'}' now:")
     _show_stations(settings, found, list_found=False)
     say("Start the bridge again (close its window, then start it) so the shop sees the change.")
+    return EXIT_OK
+
+
+# ─────────────────────────── gain (1.0.0) ───────────────────────────
+
+GAIN_WORDS = {True: "each stand's microphone is set as a take begins",
+              False: "the microphones are left as they are"}
+
+
+def cmd_gain(args) -> int:
+    """Whether the bridge sets a stand's microphone as a take begins (gain.py), and how each one
+    stands now. On from the start; `off` is for a bench whose levels a person sets."""
+    settings = config.load_settings().check()
+    if args.state in ("on", "off"):
+        settings.adjust_gain = args.state == "on"
+        config.save_settings(settings)
+        log.info("gain: %s", args.state)
+        say(f"From now on {GAIN_WORDS[settings.adjust_gain]}.")
+        say("If the bridge is running, start it again (close its window, then start it).")
+        return EXIT_OK
+    words = GAIN_WORDS[settings.adjust_gain]
+    say(f"{words[0].upper()}{words[1:]}. Now:")
+    found = _microphones(timegrapher.command(settings.timegrapher))
+    for station in config.stations_of(settings):
+        device = station.get("device") or ""
+        if not device:
+            how = ("left as it is, since it can be any microphone. To have it set, give the stand its own: "
+                   f"bench-bridge stations set {station['key']}")
+        elif not gain.endpoint_of(device):
+            how = "left as it is (only a microphone on Windows is set)"
+        else:
+            try:
+                how = gain.describe(device)
+            except gain.ControlError as exc:
+                how = f"Windows would not show its controls ({exc})"
+        say(f"  {station['name']} ({_mic_name(found, device)}): {how}")
     return EXIT_OK
 
 
@@ -2110,6 +2265,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--key", help="add: the station's key (default stand-N); set, remove: the station's "
                                  "key (or give it in place of the name)")
     p.set_defaults(run=cmd_stations)
+
+    p = sub.add_parser("gain", help="show each stand's microphone level, or say whether the bridge sets it "
+                                    "as a take begins (on, or off)")
+    p.add_argument("state", nargs="?", choices=("status", "on", "off"), default="status")
+    p.set_defaults(run=cmd_gain)
 
     p = sub.add_parser("status", help="show what this bench is set up for")
     p.add_argument("--check", action="store_true", help="also ask the server and Timegrapher")

@@ -48,10 +48,15 @@ What it does:
   * A take whose microphone is not there (Timegrapher stopped with an error and
     no longer lists it) is reported as `microphone_missing`, and the console says
     to check that it is plugged in, in the USB port it was set up on.
-  * Sound that clipped is said (0.9.9): the share of the beats, as Timegrapher gives it, in the
-    bench's own window and with the reading, the live view, and a test's summaries and result.
-    Where most of the beats clipped the window says where to look. The check or the test goes
-    on all the same, and the bridge changes no sound setting.
+  * Each stand's microphone is set as a take begins, so that the watch does not clip (1.0.0,
+    gain.py): its automatic gain off, and its level to where the watch asks for it. That is
+    done in the first seconds of the take, and where it changed anything the take starts
+    again. For a Power Reserve Test the take is its first read. `bench-bridge gain off` leaves
+    the microphones as they are.
+  * Sound that clipped all the same is said (0.9.9): the share of the beats, as Timegrapher
+    gives it, in the bench's own window and with the reading, the live view, and a test's
+    summaries and result. Where most of the beats clipped the window says where to look. The
+    check or the test goes on.
   * A result's figures the server would not keep are left out, never moved to a
     bound, and a result refused all the same is reported as such, and kept on
     this computer until a person deletes it; `bench-bridge resend` sends it
@@ -68,7 +73,7 @@ later. `bench-bridge --version` prints the copyright line and the licence's
 short notice under the version.
 """
 
-__version__ = "0.9.9"
+__version__ = "1.0.0"
 
 # What `bench-bridge --version` prints under the version (0.9.2): the copyright line and
 # the short notice the GNU General Public License suggests for a program run in a

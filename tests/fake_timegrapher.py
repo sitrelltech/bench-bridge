@@ -59,6 +59,13 @@ caveat `clipped` with it as `fraction`, a watch heard or not, as every version o
 gives them. FAKE_TG_PR_CLIPPED is the same for a Power Reserve run's recorder, whose first
 hour has the caveat and whose second (its last seconds) never does; unset, FAKE_TG_CLIPPED.
 
+FAKE_MICS (1.0.0; fake_winmic.py says what is in it) is the bench's own microphones, each with
+a level and an automatic gain. `devices` lists them too, and a take on one writes its sound as
+it comes to `audio-001.wav` in the take's folder, as Timegrapher does while it records: at the
+level the microphone is set to at that moment, its first 20 seconds in one (FAKE_TG_PACE times
+the clock, default 20), so that a test can set it meanwhile, and the rest at once. What clipped
+in it is then what its sound says, and its reading leaves those 20 seconds out.
+
 FAKE_TG_VERSION (default 1.0.1) is the version it says it is. From 1.1.0 its
 `record --help` lists `--stop-file FILE`, and a Power Reserve run given one ends
 "by hand" with its hours once that file exists, as Timegrapher 1.1.0's does
@@ -91,6 +98,8 @@ import os
 import sys
 import time
 from pathlib import Path
+
+import fake_winmic
 
 VERSION = os.environ.get("FAKE_TG_VERSION", "1.0.1")
 _AT = tuple(int(p) for p in VERSION.split(".")[:3])
@@ -228,7 +237,8 @@ def _write_live(path, document) -> None:
             continue
 
 
-def _measurement(scenario: str, seconds: float, corrected: bool, lift_given: bool = False) -> dict:
+def _measurement(scenario: str, seconds: float, corrected: bool, lift_given: bool = False,
+                 clipped: float = CLIPPED) -> dict:
     measurement = {
         "watch_heard": True,
         "rate_s_per_day": 4.2 if corrected else 5.9,
@@ -236,8 +246,8 @@ def _measurement(scenario: str, seconds: float, corrected: bool, lift_given: boo
         "amplitude_deg": 271.3, "amplitude_even_deg": 272.0, "amplitude_odd_deg": 270.6,
         "beat_error_ms": 0.28, "beat_error_unlock_ms": -0.31, "beat_error_source": "unlock",
         "start_s": 20.0, "end_s": float(seconds), "jitter_us": 35.0,
-        "beats": 480, "clean_fraction": 0.99, "clipped_beats": int(round(CLIPPED * 480)),
-        "clipped_fraction": CLIPPED,
+        "beats": 480, "clean_fraction": 0.99, "clipped_beats": int(round(clipped * 480)),
+        "clipped_fraction": clipped,
         "unlock_coverage": 0.97, "amplitude_windows": 30,
         "calibrated": corrected,
         "confidence": {"rate": {"se": 0.8}, "amplitude": {"se": 3.1}, "beat_error": {"se": 0.05}},
@@ -267,7 +277,7 @@ def _measurement(scenario: str, seconds: float, corrected: bool, lift_given: boo
             caveats=[{"code": "no_watch", "reason": "scatter"}])
     elif scenario == "nan":
         measurement["rate_s_per_day"] = float("nan")
-    measurement["caveats"] += _clipped(CLIPPED)          # raised where no watch is heard too
+    measurement["caveats"] += _clipped(clipped)          # raised where no watch is heard too
     return measurement
 
 
@@ -416,6 +426,41 @@ def _power_reserve(folder: Path, args, scenario: str) -> int:
     return 0
 
 
+def _on_microphone(args) -> str:
+    """The made-up microphone `--device` names, by Windows' id of it, or ""."""
+    endpoint = (_option(args, "--device") or "").removeprefix("wasapi:")
+    return endpoint if endpoint in fake_winmic.microphones() else ""
+
+
+def _record_sound(take: Path, endpoint: str, seconds: int, heard) -> tuple:
+    """The sound of a take on a made-up microphone, written as it comes. `heard` is told, at each
+    whole second, how much is recorded and the share of the last 10 seconds that clipped.
+    Returns the share of the whole take that did, and of what its reading is of."""
+    take.mkdir(parents=True, exist_ok=True)
+    pace, began, clipped = float(os.environ.get("FAKE_TG_PACE", "20")), time.monotonic(), []
+    path = take / "audio-001.wav"
+    with open(path, "wb") as file:
+        file.write(fake_winmic.WAV_HEAD)
+        for n in range(1, 4 * seconds + 1):
+            if n <= 80:
+                microphone = fake_winmic.microphones()[endpoint]
+            file.write(fake_winmic.sound(microphone, 0.25))
+            file.flush()
+            clipped.append(1.0 if fake_winmic.peak(microphone) >= 0 else 0.0)
+            if n % 4 == 0:
+                heard(n / 4, sum(clipped[-40:]) / len(clipped[-40:]))
+            if n <= 80:
+                time.sleep(max(0.0, began + n / 4 / pace - time.monotonic()))
+    for _ in range(200):
+        try:
+            os.replace(path, take / "audio-001.flac")
+            break
+        except PermissionError:                     # the bridge reads it this instant, as 80 seconds pass here in 1
+            time.sleep(0.005)
+    read = clipped[min(80, 2 * seconds):]
+    return sum(clipped) / len(clipped), sum(read) / len(read)
+
+
 def _log_run(path: str, argv) -> None:
     """Append this run's arguments to the run log, one run at a time (0.9.8). Two runs can
     start at once (a detached first read beside the bridge's own --version), and on Windows
@@ -447,6 +492,7 @@ def _log_run(path: str, argv) -> None:
 
 
 def main(argv) -> int:
+    global PR_CLIPPED
     scenario = os.environ.get("FAKE_TG_SCENARIO", "ok")
     if os.environ.get("FAKE_TG_ARGV_LOG"):
         _log_run(os.environ["FAKE_TG_ARGV_LOG"], argv)
@@ -477,7 +523,9 @@ def main(argv) -> int:
             return 0
         _print({"schema": "timegrapher.devices/1", "software": SOFTWARE, "devices": [] if devices == "none" else [
             {"id": "mic-default", "name": "Stand-in Microphone", "is_default": True},
-            {"id": "mic-two", "name": "Stand-in Microphone", "is_default": False}]})
+            {"id": "mic-two", "name": "Stand-in Microphone", "is_default": False},
+            *({"id": f"wasapi:{endpoint}", "name": "USB Audio Device", "is_default": False}
+              for endpoint in fake_winmic.microphones())]})
         return 0
 
     if command == "synth":
@@ -491,6 +539,8 @@ def main(argv) -> int:
         return 0
 
     if command == "record" and "--power-reserve" in args:
+        if _on_microphone(args):
+            PR_CLIPPED = 1.0 if fake_winmic.peak(fake_winmic.microphones()[_on_microphone(args)]) >= 0 else 0.0
         return _power_reserve(Path(args[0]), args, scenario)
 
     if command == "record":
@@ -510,6 +560,22 @@ def main(argv) -> int:
         # A take on Auto hears the watch at the rate it beats at: wrong_rate is a Power
         # Reserve run's, held at another rate (a test's first read is such a take).
         scenario = "ok" if scenario == "wrong_rate" else scenario
+        found = int(os.environ.get("FAKE_TG_BPH", "28800"))
+        take = folder / f"2026-11-13T15-00-00_{position}"
+        whole = last10 = read = CLIPPED                 # the shares that clipped: of the take, its end, its reading
+        endpoint = _on_microphone(args)
+        if endpoint:
+            if fake_winmic.microphones()[endpoint]["watch_dbfs"] is None:
+                scenario = "no_beat"
+
+            def heard_so_far(recorded, share):
+                nonlocal last10
+                last10 = share
+                if live_path:
+                    _write_live(live_path, _live_document(position, seconds, recorded, False, scenario, found,
+                                                          held, share))
+
+            whole, read = _record_sound(take, endpoint, seconds, heard_so_far)
         if scenario in ("slow", "gaps"):
             started = time.monotonic()
             length = float(os.environ.get("FAKE_TG_SLOW_S", "3"))
@@ -520,20 +586,18 @@ def main(argv) -> int:
                 recorded = min(float(seconds), (time.monotonic() - started) * 10.0)
                 if live_path and recorded - last >= 1.0:
                     _write_live(live_path, _live_document(position, seconds, recorded, False, scenario,
-                                                          int(os.environ.get("FAKE_TG_BPH", "28800")), held,
-                                                          CLIPPED))
+                                                          found, held, CLIPPED))
                     last = recorded
                 time.sleep(0.05)
         if live_path:
             _write_live(live_path, _live_document(position, seconds, float(seconds), True, scenario,
-                                                  int(os.environ.get("FAKE_TG_BPH", "28800")), held, CLIPPED))
-        take = folder / f"2026-11-13T15-00-00_{position}"
+                                                  found, held, last10))
         take.mkdir(parents=True, exist_ok=True)
         (take / "session.toml").write_text('clock = "clock.csv"\n', encoding="utf-8")
         lift = _option(args, "--lift")
         state = {"position": position, "seconds": 40 if scenario == "short" else seconds,
                  "device": _option(args, "--device"), "file": _option(args, "--file"),
-                 "lift": float(lift) if lift is not None else None}
+                 "lift": float(lift) if lift is not None else None, "scenario": scenario, "clipped": read}
         (folder / "session.toml").write_text("# stand-in session\n", encoding="utf-8")
         (folder / "fake_state.json").write_text(json.dumps(state), encoding="utf-8")
         sys.stderr.write("done: the watch can be moved\n")
@@ -541,11 +605,10 @@ def main(argv) -> int:
         hears = os.environ.get("FAKE_TG_HEARS")
         heard = hears is None or (_option(args, "--device") or "") in hears.split(",")
         heard = heard and scenario != "no_beat"
-        found = int(os.environ.get("FAKE_TG_BPH", "28800"))
         check = _check(heard, found, held, seconds)
         check.update(rate_s_per_day=5.9 if heard else None, amplitude_deg=271.3 if heard else None,
                      beat_error_ms=-0.31 if heard else None,
-                     clipping=_clipping(CLIPPED, int(seconds * found / 3600), -6.0 if heard else -48.0))
+                     clipping=_clipping(whole, int(seconds * found / 3600), -6.0 if heard else -48.0))
         check.update(_measured(found if heard else None, check["rate_s_per_day"]))
         _print({"schema": RECORD_SCHEMA, "software": SOFTWARE, "take": str(take),
                 "library_watch": None, "session_file": str(folder / "session.toml"),
@@ -570,7 +633,8 @@ def main(argv) -> int:
                                   "why": "the settling time leaves nothing of this entry to read"}]})
             return 0
         seconds = state["seconds"]
-        measurement = _measurement(scenario, seconds, corrected, state.get("lift") is not None)
+        scenario = state["scenario"]                    # a take's own: an empty stand's hears no watch
+        measurement = _measurement(scenario, seconds, corrected, state.get("lift") is not None, state["clipped"])
         # 1.2: where no watch is heard, on Auto, no beat rate (#2738); before, the rate read at.
         bph = None if SHAPES_1_2 and not measurement["watch_heard"] else 28800
         first = {"position": WITSCHI[state["position"]], "wind_h": None, "bph": bph,

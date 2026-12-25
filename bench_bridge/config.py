@@ -10,7 +10,7 @@ Two folders, both inside the signed-in user's profile:
       else:     ~/.config/bench-bridge
       override: BENCH_BRIDGE_HOME
   * the data folder (`data_dir()`): takes (with their sound), the outbox of
-    readings not yet accepted, and the log.
+    readings not yet accepted, the levels microphones were found at, and the log.
       Windows:  %LOCALAPPDATA%\\bench-bridge
       else:     ~/.local/share/bench-bridge
       override: BENCH_BRIDGE_DATA
@@ -83,6 +83,8 @@ class Settings:
     stations: list = field(default_factory=list)
     runs_dir: str = ""          # where runs (and their sound) are kept; "" = <data>/runs
     keep_run_days: int = KEEP_RUN_DAYS
+    # 1.0.0: whether the bridge sets a stand's microphone as a take begins (gain.py; `bench-bridge gain`).
+    adjust_gain: bool = True
 
     def check(self) -> "Settings":
         if not self.server:
@@ -91,6 +93,8 @@ class Settings:
             raise ConfigError(f"position must be one of {', '.join(POSITIONS)}")
         if not MIN_SECONDS <= int(self.seconds) <= MAX_SECONDS:
             raise ConfigError(f"seconds must be {MIN_SECONDS} to {MAX_SECONDS}")
+        if not isinstance(self.adjust_gain, bool):
+            raise ConfigError("adjust_gain must be true or false (bench-bridge gain on, or off)")
         check_stations(self.stations)
         return self
 
