@@ -702,7 +702,7 @@ def start(settings: config.Settings, cmd: list, request: dict, *, audio_file: st
     root = config.runs_dir(settings)
     for made in (run.bridge_dir, folder):
         if made.parent == root and made.is_dir() and not made.is_symlink():
-            shutil.rmtree(made, ignore_errors=True)
+            _remove_folder(made)
     raise RunError(f"The run's state could not be written ({refused}).", _refused_code(refused)) from None
 
 
@@ -1062,6 +1062,17 @@ def _first_save(run: Run):
             if attempt < 2:
                 time.sleep(SAVE_RETRY_S)
     return refused
+
+
+def _remove_folder(path: Path) -> None:
+    """Remove a folder, tried three times too (1.1.0): what a program that was just ended wrote in it
+    can be held for an instant more. One that stays is left."""
+    for attempt in range(3):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return
+        if attempt < 2:
+            time.sleep(SAVE_RETRY_S)
 
 
 def _remove(path: Path) -> None:

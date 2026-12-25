@@ -76,10 +76,12 @@ What these hold:
 
 import json
 import os
+import shutil
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 import support
 from bench_bridge import backoffice, cli, config, live, outbox, runs
@@ -2179,6 +2181,22 @@ class TestAFileThatCannotBeTouchedForAMoment(PowerReserveCase):
         self.assertEqual(self.server.results[support.RUN_ID]["ending"], "stopped")
 
     def test_a_start_whose_save_is_always_refused_is_failed_and_leaves_no_folders(self):
+        self.never_saved()
+
+    def test_nor_where_something_holds_one_of_them_for_a_moment(self):
+        # 1.1.0. The read in it has just been ended, and a virus scanner can still be at what it wrote.
+        remove, held = shutil.rmtree, []
+
+        def not_yet(path, *args, **kwargs):
+            if str(path).endswith(".bridge") and len(held) < 2:
+                return held.append(path)
+            return remove(path, *args, **kwargs)
+
+        with mock.patch.object(runs.shutil, "rmtree", not_yet):
+            self.never_saved()
+        self.assertEqual(len(held), 2)
+
+    def never_saved(self) -> None:
         os.environ["FAKE_TG_PR_S"] = "60"
         self.server.queue.append(support.a_run())
         save = runs.save
