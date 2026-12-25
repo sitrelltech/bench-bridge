@@ -498,6 +498,14 @@ class TestTheRule(GainCase):
             late.clear()                                          # and at once, where no watch was heard
             done = self.take(heard=False, watch_dbfs=-14.0)
             self.assertEqual((done.how, self.level(), gain._levels()), (gain.PUT_BACK, 14.0, {}))
+        # Or only once that reading is over: there was nothing to put back yet, and it stays known.
+        with mock.patch.object(gain, "_ask_windows", lambda *args: ask(*args) if args[0] == "read" else (
+                _ for _ in ()).throw(gain.ControlError("Windows did not answer within 10 seconds"))):
+            done = self.take(heard=False, watch_dbfs=-14.0)
+        self.assertEqual((done.how, self.level()), (gain.REFUSED, 14.0))
+        ask("level", "{mic_a}", "2.000")
+        done = self.take(watch_dbfs=-40.0)
+        self.assertEqual((done.how, self.level(), gain._levels()), (gain.SET, 14.0, {}))
 
     def test_a_change_whose_answer_is_lost_is_not_taken_for_none(self):
         ask, silent = gain._ask_windows, []
