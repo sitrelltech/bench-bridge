@@ -79,6 +79,7 @@ SILENT_DBFS = -200.0        # a piece with no sound in it at all
 LEAST_STEP_DB = 1.0         # less than this is no change: about one step of a microphone's level
 STARTS_S = 15.0             # how long a take may be in having any sound, on a busy computer
 WINDOWS_ANSWERS_S = 10.0    # Windows answers in a tenth of a second, or its driver is stuck
+HELD_S, HELD_TRIES = 0.1, 3         # levels.json is read again where another program holds it for an instant
 
 # How a take's setting ended (Setting.how); "" while it goes on.
 LEFT_ALONE = "left alone"
@@ -219,12 +220,20 @@ def _levels_path() -> Path:
 
 
 def _levels() -> dict:
-    """Raises OSError where the file is there and cannot be read this instant."""
-    try:
-        kept = json.loads(_levels_path().read_text("utf-8"))
-    except (FileNotFoundError, ValueError):
-        return {}
-    return kept if isinstance(kept, dict) else {}
+    """With _levels_kept held: on Windows a file that is just being replaced cannot be read, nor one
+    that is being read replaced. Raises OSError where it is there and cannot be read."""
+    for tries in range(1, HELD_TRIES + 1):
+        try:
+            kept = json.loads(_levels_path().read_text("utf-8"))
+        except (FileNotFoundError, ValueError):
+            break
+        except OSError:
+            if tries == HELD_TRIES:
+                raise
+            time.sleep(HELD_S)
+        else:
+            return kept if isinstance(kept, dict) else {}
+    return {}
 
 
 def found_at(device: str, level: float) -> float:
@@ -232,7 +241,8 @@ def found_at(device: str, level: float) -> float:
     it down, or the one it is at now, when that is not where the bridge left it (a person has
     set it since) or nothing was taken."""
     try:
-        kept = _levels().get(device)
+        with _levels_kept:
+            kept = _levels().get(device)
     except OSError:
         kept = None
     found, left, asked = (number(kept.get(name)) for name in ("found_db", "left_db", "asked_db")) \
@@ -501,10 +511,19 @@ class Setting:
         return True
 
     def _move(self, to: float) -> None:
-        """Its level, to `to`. Written down before Windows is asked and again as it says where it is."""
+        """Its level, to `to`. Written down before Windows is asked and again as it says where it is. Where
+        that is where it was, nothing was asked for: a level someone then sets near it is theirs."""
         self.left, self.asked = self.now.level, to
         _keep(self.device, self.most, self.left, to)
-        self.now = _set_level(self.device, self.now, to)
+        try:
+            self.now = _set_level(self.device, self.now, to)
+        except ControlError as exc:
+            if not exc.unsure:
+                self._stays()
+            raise
+        self._stays()
+
+    def _stays(self) -> None:
         self.left, self.asked = self.now.level, None
         _keep(self.device, self.most, self.left)
 

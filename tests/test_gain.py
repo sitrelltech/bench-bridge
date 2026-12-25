@@ -176,8 +176,14 @@ class TestTheRule(GainCase):
         self.assertEqual((list(gain._levels()), gain.found_at(A, -6.0), gain.found_at(B, -2.0)), ([A], 14.0, -2.0))
         # A driver gives a level back a little off; what is further off was set by a person.
         self.assertEqual((gain.found_at(A, -5.96), gain.found_at(A, -5.8)), (14.0, -5.8))
-        # Held by another program for a moment, or damaged: found where it was left, and the others' stay.
-        with mock.patch.object(Path, "read_text", side_effect=PermissionError(13, "busy")):
+        # Held by another program for an instant: read again. For good, or damaged: found where it was left,
+        # and the others' stay.
+        read, held = Path.read_text, [1, 1]
+        with mock.patch.object(gain, "HELD_S", 0), mock.patch.object(Path, "read_text", lambda *args: (
+                held and held.pop() and (_ for _ in ()).throw(PermissionError(13, "busy")), read(*args))[1]):
+            self.assertEqual((gain.found_at(A, -6.0), held), (14.0, []))
+        with mock.patch.object(gain, "HELD_S", 0), \
+                mock.patch.object(Path, "read_text", side_effect=PermissionError(13, "busy")):
             self.assertEqual(gain.found_at(A, -6.0), -6.0)
             with self.assertLogs("bench_bridge", "WARNING") as logged:
                 gain._keep(B, 10.0, -2.0)
@@ -189,6 +195,18 @@ class TestTheRule(GainCase):
             self.assertEqual(gain.found_at(A, -6.0), -6.0, damaged)
             gain._keep(B, 10.0, -2.0)
             self.assertEqual(gain.found_at(B, -2.0), 10.0, damaged)
+
+    def test_what_was_taken_is_looked_up_with_no_other_stand_writing_it_down(self):
+        # On Windows the file cannot be read at the instant it is replaced: 14 dB would be forgotten for good.
+        gain._keep(A, 14.0, 2.0)
+        found = []
+        looks = threading.Thread(target=lambda: found.append(gain.found_at(A, 2.0)), daemon=True)
+        with gain._levels_kept:                                   # as _keep holds it, for another stand
+            looks.start()
+            looks.join(0.3)
+            self.assertEqual(found, [])
+        looks.join(20)
+        self.assertEqual(found, [14.0])
 
     def test_nothing_is_changed_once_the_reading_is_near(self):
         # Timegrapher reads from 20 seconds on, or from half of a shorter take.
@@ -364,7 +382,7 @@ class TestTheRule(GainCase):
         asked, ask = [], gain._ask_windows
         with mock.patch.object(gain, "_ask_windows", lambda *args: asked.append(args[0]) or ask(*args)):
             self.assertEqual(self.take(heard=False, level_db=20.0, watch_dbfs=0.0, refuses=True).how, gain.REFUSED)
-        self.assertEqual(asked, ["read", "level", "read", "read"])       # it is where it was found: nothing to put back
+        self.assertEqual(asked, ["read", "level", "read"])       # known not to have been made: nothing to put back
         done = self.take(level_db=20.0, watch_dbfs=0.0, refuses=True)
         self.assertEqual((done.how, done.takes, done.words()),
                          (gain.REFUSED, 1, "Stand 1's microphone: Windows did not take a change to it "
@@ -426,6 +444,21 @@ class TestTheRule(GainCase):
         # A driver rounds what it is asked for; what is a step or more away from it was set by a person.
         gain._keep(A, 14.0, 14.0, 2.0)
         self.assertEqual([gain.found_at(A, level) for level in (1.5, 2.5, 3.0, 14.0)], [14.0, 14.0, 3.0, 14.0])
+
+    def test_a_change_windows_refused_was_never_asked_for(self):
+        # It is known not to have been made: a level a person sets near it afterwards is theirs.
+        done = self.take(level_db=14.0, watch_dbfs=-14.0, refuses=True)
+        self.assertEqual((done.how, done.asked, self.level(), gain._levels()), (gain.REFUSED, None, 14.0, {}))
+        for theirs in (2.0, 2.5):
+            done = self.take(level_db=theirs, watch_dbfs=-40.0, refuses=False)
+            self.assertEqual((done.how, self.levels, self.level()), (gain.QUIET, [], theirs))
+        # What was taken before it stays known: 14, taken down to 2, and no 12 more for a louder watch.
+        self.take(level_db=14.0, watch_dbfs=-14.0)
+        done = self.take(watch_dbfs=0.0, refuses=True)
+        self.assertEqual((done.how, self.level(), gain._levels()),
+                         (gain.REFUSED, 2.0, {A: {"found_db": 14.0, "left_db": 2.0}}))
+        done = self.take(watch_dbfs=-40.0, refuses=False)
+        self.assertEqual((done.how, self.level(), gain._levels()), (gain.SET, 14.0, {}))
 
     def test_a_change_whose_answer_is_lost_is_not_taken_for_none(self):
         ask, silent = gain._ask_windows, []
