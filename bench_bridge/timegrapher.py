@@ -257,7 +257,8 @@ def missing_words(device: str = "", stand: str = "") -> str:
 
 def record(cmd: list, folder: Path, *, position: str, seconds: int, device: str = "",
            audio_file: str = "", real_time: bool = False, live_file=None, watch=None,
-           lift=None, quiet: bool = False, stand: str = "") -> dict:
+           lift=None, quiet: bool = False, stand: str = "", bph: int | None = None,
+           timeout: float | None = None) -> dict:
     """Record one take into `folder` and return the recorder's document. With
     audio_file the recorder reads a recording in place of the microphone; with
     real_time as well it plays that recording back at its real speed (Timegrapher
@@ -273,7 +274,9 @@ def record(cmd: list, folder: Path, *, position: str, seconds: int, device: str 
     while Timegrapher no longer lists its microphone raises `microphone_missing` (0.9.7),
     naming `stand`, the stand's name, where the caller gives it. Only an error asks: a
     microphone that is not there stops Timegrapher at once, never by the clock, so a take
-    that ran out of time stays `timed_out`."""
+    that ran out of time stays `timed_out`. With bph it is read at that beat rate and not on
+    Auto, and with timeout it is given up after so many seconds (1.1.0, both for a recording
+    read again: runs._read_again)."""
     if position not in POSITIONS:
         raise TimegrapherError(f"position must be one of {', '.join(POSITIONS)}", "bad_request")
     if isinstance(seconds, bool) or not isinstance(seconds, int) \
@@ -293,10 +296,12 @@ def record(cmd: list, folder: Path, *, position: str, seconds: int, device: str 
         args += ["--live", str(live_file)]
     elif audio_file and real_time:
         args += ["--live", str(folder / "live.json")]
+    if bph is not None:
+        args += ["--bph", str(bph)]
     if lift is not None:
         args += ["--lift", lift_words(lift)]
     try:
-        return _run(cmd, args, timeout=seconds + 180, watch=watch, quiet=quiet)
+        return _run(cmd, args, timeout=seconds + 180 if timeout is None else timeout, watch=watch, quiet=quiet)
     except TimegrapherError as exc:
         # 0.9.7: stopped with an error because its microphone is not there, it says so.
         if exc.code == "timegrapher_failed" and not audio_file and microphone_missing(cmd, device):
@@ -313,6 +318,15 @@ def clear(folder: Path) -> None:
             shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
         except OSError:
             continue
+
+
+def excerpt(cmd: list, sound: str, out: Path, *, from_s: int, timeout: float) -> str:
+    """Write a recording (a take's folder, or a file) from its second `from_s` on to the FLAC file
+    `out`, its samples untouched, and return that file (1.1.0). Timegrapher 1.1.0 and later do it;
+    one before it has no such command and stops with an error. It opens no microphone."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _run(cmd, ["excerpt", sound, "--out", str(out), "--from", str(from_s), "--json"], timeout=timeout, quiet=True)
+    return str(out)
 
 
 def session(cmd: list, folder: Path, *, watch=None) -> dict:

@@ -44,7 +44,12 @@ def _version(cmd) -> tuple:
 def _hiss(path: Path, seconds: int, rate: int = 48000) -> None:
     """A recording of an empty stand: quiet random hiss and no watch, 16-bit mono."""
     noise = random.Random(7)
-    samples = array.array("h", (int(noise.gauss(0.0, 120.0)) for _ in range(seconds * rate)))
+    _write(path, (int(noise.gauss(0.0, 120.0)) for _ in range(seconds * rate)), rate)
+
+
+def _write(path: Path, samples, rate: int) -> None:
+    """A 16-bit mono recording of these samples, cut at full scale."""
+    samples = array.array("h", (max(-32768, min(32767, round(s))) for s in samples))
     if sys.byteorder == "big":
         samples.byteswap()
     with wave.open(str(path), "wb") as out:
@@ -54,11 +59,9 @@ def _hiss(path: Path, seconds: int, rate: int = 48000) -> None:
         out.writeframes(samples.tobytes())
 
 
-def _copy(source: Path, out: Path, times: float, *, until_s: float | None = None) -> None:
-    """A copy of a 16-bit mono recording with every sample so many times over and cut at full
-    scale, for its first `until_s` seconds or all of it. 30 times is far too loud for its
-    input (0.9.9)."""
-    with wave.open(str(source), "rb") as recording:
+def _read(path: Path) -> tuple:
+    """The samples of a 16-bit mono recording, and how many of them make a second."""
+    with wave.open(str(path), "rb") as recording:
         channels, width, rate = recording.getnchannels(), recording.getsampwidth(), recording.getframerate()
         samples = array.array("h")
         samples.frombytes(recording.readframes(recording.getnframes()))
@@ -66,16 +69,28 @@ def _copy(source: Path, out: Path, times: float, *, until_s: float | None = None
         raise ValueError(f"not 16-bit mono: {channels} channels of {width} bytes")
     if sys.byteorder == "big":
         samples.byteswap()
+    return samples, rate
+
+
+def _copy(source: Path, out: Path, times: float, *, until_s: float | None = None) -> None:
+    """A copy of a 16-bit mono recording with every sample so many times over and cut at full
+    scale, for its first `until_s` seconds or all of it. 30 times is far too loud for its
+    input (0.9.9)."""
+    samples, rate = _read(source)
     loud = len(samples) if until_s is None else int(until_s * rate)
-    samples = array.array("h", (max(-32768, min(32767, round(times * s))) if n < loud else s
-                                for n, s in enumerate(samples)))
-    if sys.byteorder == "big":
-        samples.byteswap()
-    with wave.open(str(out), "wb") as copy:
-        copy.setnchannels(1)
-        copy.setsampwidth(2)
-        copy.setframerate(rate)
-        copy.writeframes(samples.tobytes())
+    _write(out, (times * s if n < loud else s for n, s in enumerate(samples)), rate)
+
+
+def _one_sided(source: Path, out: Path, times: float) -> None:
+    """A copy of a synthetic recording (28,800 bph, 5 seconds a day fast) with every second beat so
+    many times as loud, all of it in one steady hiss: a watch with one side far quieter (1.1.0)."""
+    samples, rate = _read(source)
+    beat, peak = rate * 0.125 / (1 + 5 / 86400), max(map(abs, samples[:rate]))
+    first = next(n for n, s in enumerate(samples) if abs(s) > 0.3 * peak)
+    noise = random.Random(3)
+    hiss = [noise.gauss(0.0, 100.0) for _ in range(3 * rate)]
+    _write(out, (s * 10000 / peak * (times if (n - first + beat / 4) // beat % 2 else 1.0) + hiss[n % len(hiss)]
+                 for n, s in enumerate(samples)), rate)
 
 
 @unittest.skipUnless(EXE and Path(EXE).is_file(), "Timegrapher is not installed on this computer")
@@ -395,7 +410,12 @@ def _through_the_first_read(test, settings, cmd, run, summaries=None) -> int:
                 summaries.append(summary)
         time.sleep(1.0)
     test.assertFalse(runs.running(run), "the first read did not end")
-    return runs.begin_recording(settings, cmd, run)
+    while True:
+        try:
+            return runs.begin_recording(settings, cmd, run)
+        except runs.NotYet:                                  # its sound is read again (1.1.0)
+            test.assertLess(time.monotonic(), deadline + 60, "its sound was not read again")
+            time.sleep(0.2)
 
 
 @unittest.skipUnless(EXE and Path(EXE).is_file(), "Timegrapher is not installed on this computer")
@@ -466,6 +486,60 @@ class TestARealPowerReserveTest(unittest.TestCase):
         # least five of Timegrapher's readings, at the middle of its stretch.
         self.assertEqual(summaries[-1]["trend_step_s"], 15.0)
         self.assertTrue(all(point[0] % 15.0 == 7.5 for point in summaries[-1]["trend"]), summaries[-1]["trend"])
+
+    def test_a_loud_noise_as_a_first_read_begins_does_not_give_the_run_its_beat_rate(self):
+        # 1.1.0: a knock in a take's first half second, and the real program names a rate the watch does not
+        # beat at (1.2.0: 14,400 bph, no amplitude) or hears no watch (before it). The same sound without its
+        # start settles it. A Timegrapher that cannot cut a sound (before 1.1.0) listens again.
+        os.environ.pop("BENCH_BRIDGE_TIMEGRAPHER_CMD", None)
+        cmd = timegrapher.command(EXE)
+        cuts = _version(cmd) >= (1, 1, 0)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            timegrapher.synth(cmd, root / "synthetic.wav", seconds=45 if cuts else 30)
+            _copy(root / "synthetic.wav", root / "quiet.wav", 0.3)
+            _copy(root / "quiet.wav", root / "knock.wav", 100, until_s=0.5)
+            settings = config.Settings(server="https://example.invalid", runs_dir=str(root / "runs"))
+            request = {"id": "88888888-8888-4888-8888-888888888888", "reading_key": "run-" + "d" * 32,
+                       "position": "DU", "station": "stand-1", "lift": 53.0, "label": "TST-3004_w1"}
+            run = runs.start(settings, cmd, request, audio_file=str(root / "knock.wav"))
+            if not cuts:
+                with self.assertRaises(runs.ListenAgain) as why:
+                    _through_the_first_read(self, settings, cmd, run)
+                self.assertEqual((str(why.exception), run.heard),
+                                 ("The first 45 seconds heard no regular beat.", [None]))
+                run.audio_file = str(root / "quiet.wav")
+                runs.end_first_read(run)
+                runs.first_read_again(settings, cmd, run)
+            try:
+                self.assertEqual(_through_the_first_read(self, settings, cmd, run), 28800)
+            finally:
+                runs.end(run)
+            self.assertEqual((run.heard, run.bph), ([28800] if cuts else [None, 28800], 28800))
+
+    def test_a_watch_with_one_side_far_quieter_is_read_at_twice_the_rate_named(self):
+        # 1.1.0: every second beat a quarter as loud, and the real program names half the watch's rate from
+        # wherever it is read. At twice that it measures the watch whole.
+        os.environ.pop("BENCH_BRIDGE_TIMEGRAPHER_CMD", None)
+        cmd = timegrapher.command(EXE)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            timegrapher._run(cmd, ["synth", str(root / "clean.wav"), "--duration", "45", "--snr", "80"],
+                             timeout=60, want_json=False)
+            _one_sided(root / "clean.wav", root / "sided.wav", 0.25)
+            run = runs.Run(id="run-1", reading_key="run-" + "e" * 32, station="stand-1", position="DU",
+                           folder=str(root / "run"), started_at="2026-12-25T08:00:00+00:00", lift=52.0)
+            run.bridge_dir.mkdir(parents=True)
+            first = timegrapher.record(cmd, run.bridge_dir / runs.FIRST_READ_DIR, position="DU",
+                                       seconds=45, audio_file=str(root / "sided.wav"))
+            self.assertEqual(runs._rate_and_doubt(first), (14400, "gave 14,400 bph with no amplitude"))
+            best = runs._read_again(cmd, run, first)
+            if _version(cmd) >= (1, 1, 0):
+                self.assertEqual(runs._rate_and_doubt(best), (28800, ""))
+                self.assertAlmostEqual(best["check"]["rate_s_per_day"], 5.0, delta=1.0)
+            else:
+                self.assertIs(best, first)                   # it cannot cut a sound
+            self.assertFalse((run.bridge_dir / runs.AGAIN_DIR).exists())
 
     def test_a_run_that_clips_says_so_from_its_first_read_to_its_result(self):
         # 0.9.9: the live file, the hour and the recorder's check of the whole run, each as the

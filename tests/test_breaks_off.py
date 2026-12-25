@@ -180,6 +180,7 @@ class TestATestThatBreaksOff(PowerReserveCase):
             code, text = self.run_until(self.over)
         self.assertEqual((list(self.server.results), self.server.failed), ([support.RUN_ID], []), text)
         self.assertEqual(phases, [(runs.RECORDING, 21600, 0.6, True), (runs.FIRST_READ, None, None, False)])
+        self.assertEqual(self.states()[support.RUN_ID].heard, [18000])   # and nothing of the read before it
         # The server may have the share of the first read that is gone: it is told there is none now, from
         # the new one's first figures on.
         said = [body["summary"] for _, body in self.server.summaries[before[0]:] if body.get("summary")]

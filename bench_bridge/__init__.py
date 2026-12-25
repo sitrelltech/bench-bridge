@@ -60,6 +60,9 @@ What it does:
   * A recording that breaks off starts again by itself (1.1.0), as when Windows' own sound engine
     crashes and ends every recording on the computer (engine.py asks Windows' log): a take three
     times at most, a Power Reserve Test in its first ten minutes, from its first read, five times.
+  * A test's beat rate is held for its whole run, so where a first read leaves it in doubt its
+    sound is read again (1.1.0, runs._read_again), and then listened to again (runs.settled),
+    three times at most.
   * `run` tells a server that takes it how each stand's microphone stands (1.1.0, microphones.py):
     whether it is there, its level and its automatic gain; and when Windows' sound engine crashed.
   * A result's figures the server would not keep are left out, never moved to a

@@ -296,7 +296,7 @@ def _measure(settings: config.Settings, cmd: list, folder: Path, *, position: st
                 if audio_file or not exc.broke_off:
                     raise
                 ended, broke_off = time.time(), broke_off + 1
-                setting.broke_off()
+                setting.take_lost()
                 _a_moment(watch)                 # a crash is in Windows' log by then
                 crashed = engine.ended_it(ended)
                 log.warning("a take broke off%s (%d)", " as Windows' sound engine crashed" if crashed else "",
@@ -1194,19 +1194,24 @@ def _by_a_crash(run) -> bool:
 
 
 def _first_read_again(client: backoffice.Client, settings: config.Settings, cmd, run, *,
-                      broke_off: str = "") -> bool:
+                      broke_off: str = "", unsettled: str = "") -> bool:
     """A run's first read starts again, and is listened to from its first second as the one before it
     was: its microphone was changed while it listened (1.0.0), or (1.1.0) it broke off, or the
-    recorder after it did, which `broke_off` says at the bench. One that cannot start fails the
-    test, as at its start. Returns whether it listens."""
+    recorder after it did, which `broke_off` says at the bench, or it settled no beat rate, for
+    the reason `unsettled` gives (runs.settled). One that cannot start fails the test, as at its start.
+    Returns whether it listens."""
     setting = _being_set.get(run.id)
-    if not broke_off:
+    if not broke_off and not unsettled:
         _say_set(setting, f"{_stamp()} ")
+    elif setting is None:                        # its recorder broke off, or a bridge before this one started it
+        setting = _being_set[run.id] = _sets_first_read(settings, run)
     else:
-        if setting is None:                      # its recorder broke off, or a bridge before this one started it
-            setting = _being_set[run.id] = _sets_first_read(settings, run)
-        else:
-            setting.broke_off()
+        setting.take_lost()
+    if unsettled:
+        log.info("run %s: it listens again (%d): %s", run.id, len(run.heard), unsettled)
+        say(f"{_stamp()} {run.label or 'A Power Reserve Test'}: {unsettled} It listens for another "
+            f"{runs.FIRST_READ_S} seconds, to be sure of the beat rate before it holds one.")
+    elif broke_off:
         run.broke_off += 1                       # kept as the new read is
         log.info("run %s: it starts again, from its first read (%d)", run.id, run.broke_off)
         say(f"{_stamp()} {run.label or 'A Power Reserve Test'}: {broke_off} "
@@ -1234,10 +1239,11 @@ def _begin_recording(client: backoffice.Client, settings: config.Settings, cmd, 
     """A run whose first read has ended (0.9.0): start its recorder at the rate the read
     found, or, when the read found none, tell the server the test failed. Returns
     whether a recorder now runs (or the first read again: since 1.0.0 where its microphone
-    was changed until its end, since 1.1.0 where it broke off). A failure decided once and not
-    told yet is only told again on later rounds (_unsent_fails, kept across a restart): never
-    decided twice, so a recorder ended because its state could not be written is never started
-    again."""
+    was changed until its end, since 1.1.0 where it broke off or settled no beat rate), or
+    will as far as is known yet (1.1.0: runs.NotYet), so the computer is kept awake. A failure
+    decided once and not told yet is only told again on later rounds (_unsent_fails, kept across a
+    restart): never decided twice, so a recorder ended because its state could not be written is
+    never started again."""
     reason = _unsent_fails.get(run.id)
     if reason is None:
         if cmd is None:
@@ -1247,7 +1253,9 @@ def _begin_recording(client: backoffice.Client, settings: config.Settings, cmd, 
         try:
             rate = runs.begin_recording(settings, cmd, run)
         except runs.NotYet:
-            return False                 # its document cannot be read this instant: next round
+            return True                  # its document cannot be read this instant, or its sound is read again (1.1.0)
+        except runs.ListenAgain as exc:
+            return _first_read_again(client, settings, cmd, run, unsettled=str(exc))
         except runs.RunError as exc:
             reason, why = exc.code, str(exc)
             if reason == "timegrapher_failed":
@@ -1259,8 +1267,8 @@ def _begin_recording(client: backoffice.Client, settings: config.Settings, cmd, 
                     reason, why = "sound_crashed", SOUND_CRASHED
             _first_read_over(run, False)
             log.warning("run %s: no recording after the first read, %s", run.id, reason)
-            advice = {"no_rate": " Check that the watch is wound and on the stand, and start the "
-                                 "test again.",
+            advice = {"no_rate": " Check that the watch is wound and on the stand, keep the bench "
+                                 "quiet, and start the test again.",
                       # 0.9.7: the station's microphone is not there (runs.begin_recording).
                       "microphone_missing": " Check that it is plugged in, in the USB port it "
                                             "was set up on, and start the test again. In another "
@@ -1277,9 +1285,10 @@ def _begin_recording(client: backoffice.Client, settings: config.Settings, cmd, 
         else:
             _first_read_over(run, True)
             log.info("run %s: the first read found %s bph; recording at that rate", run.id, rate)
-            say(f"{_stamp()} {run.label or 'A Power Reserve Test'}: {rate:,} bph found in the first "
-                f"{runs.FIRST_READ_S} seconds. Recording at that rate until the watch stops."
-                f"{_clipped_sentence(run.first_clipped)}")
+            found = f"in the first {runs.FIRST_READ_S} seconds" if len(run.heard) == 1 else \
+                "twice" if run.heard.count(rate) > 1 else "on listening again"
+            say(f"{_stamp()} {run.label or 'A Power Reserve Test'}: {rate:,} bph found {found}. Recording "
+                f"at that rate until the watch stops.{_clipped_sentence(run.first_clipped)}")
             return True
     if _fail_run(client, run.id, reason):
         runs.finish(run, "failed")
@@ -1357,7 +1366,8 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
     a recorder is (its summary at the pace, Abandon), and once it has ended the
     run's recorder is started at the rate it found (`cmd` is Timegrapher's command
     line), or the test is failed as no_rate (_begin_recording). Since 1.1.0 a first read or a
-    recorder that stopped with an error in the test's first minutes is started again (_starts_again).
+    recorder that stopped with an error in the test's first minutes is started again (_starts_again),
+    and a first read that settled no beat rate is listened to again (runs.settled).
 
     Since 0.9.4 `run` watches the tests on this computer whatever became of its stations
     report (_rounds). With start_recorders off (two stations on one microphone now), no

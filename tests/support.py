@@ -349,7 +349,8 @@ class Bench:
             "FAKE_TG_ARGV_LOG", "FAKE_TG_PR_S", "FAKE_TG_HEARS", "FAKE_TG_VERSION", "FAKE_TG_BPH",
             "FAKE_TG_PR_ENDING", "FAKE_TG_HEARD_BPH", "FAKE_TG_DEVICES", "FAKE_TG_PR_START_S",
             "FAKE_TG_CLIPPED", "FAKE_TG_PR_CLIPPED", "FAKE_TG_PACE", "FAKE_MICS", "BENCH_BRIDGE_WINMIC_CMD",
-            "FAKE_TG_BREAKS", "FAKE_TG_PR_BREAKS", "FAKE_TG_BREAK_S", "FAKE_CRASHES", "BENCH_BRIDGE_CRASH_LOG_CMD")
+            "FAKE_TG_BREAKS", "FAKE_TG_PR_BREAKS", "FAKE_TG_BREAK_S", "FAKE_TG_READS", "FAKE_TG_AGAIN",
+            "FAKE_CRASHES", "BENCH_BRIDGE_CRASH_LOG_CMD")
 
     def __enter__(self):
         from bench_bridge import cli, timegrapher
@@ -371,7 +372,7 @@ class Bench:
                     "FAKE_TG_HEARS", "FAKE_TG_VERSION", "FAKE_TG_BPH", "FAKE_TG_PR_ENDING",
                     "FAKE_TG_HEARD_BPH", "FAKE_TG_DEVICES", "FAKE_TG_PR_START_S",
                     "FAKE_TG_CLIPPED", "FAKE_TG_PR_CLIPPED", "FAKE_TG_PACE", "FAKE_MICS", "FAKE_TG_BREAKS",
-                    "FAKE_TG_PR_BREAKS", "FAKE_TG_BREAK_S", "FAKE_CRASHES"):
+                    "FAKE_TG_PR_BREAKS", "FAKE_TG_BREAK_S", "FAKE_TG_READS", "FAKE_TG_AGAIN", "FAKE_CRASHES"):
             os.environ.pop(key, None)
         # 1.0.0: in every test, so none ever touches a real microphone's level (fake_winmic.py), nor
         # (1.1.0) reads this computer's own log, which may hold a crash of today (fake_wevtutil.py).
@@ -425,6 +426,13 @@ class Bench:
             Path(f"{self.argv_log}.{which}").unlink(missing_ok=True)
         if at_s is not None:
             os.environ["FAKE_TG_BREAK_S"] = str(at_s)
+
+    def reads(self, *checks, again=()) -> None:
+        """What the checks of the next takes say in place of the usual, one dict a take, and what
+        those of a take's sound read again do (1.1.0)."""
+        for which, said in (("FAKE_TG_READS", checks), ("FAKE_TG_AGAIN", again)):
+            os.environ[which] = json.dumps(said)
+            Path(f"{self.argv_log}.{which}").unlink(missing_ok=True)
 
     def sound_crashed(self, *ago) -> None:
         """Windows' log says its sound engine crashed so many seconds before it is asked; or one of

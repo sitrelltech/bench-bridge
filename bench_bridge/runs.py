@@ -40,10 +40,14 @@ ended at 30 hours). A held rate cannot be let go of. A
 first read that heard no regular beat, or heard only 72,000 bph, which is what a
 timing microphone's own hum reads as with no watch on it (Timegrapher #2112),
 starts no recording: the test fails as `no_rate`, so a stand with no watch, or a
-stopped one, is said at once instead of recording an empty stand for days. While
-the first read listens, its latest reading is the run's summary (never `done`,
-and no trend: the run's own trend starts with the recording), and each summary
-says whether the recorder will be stoppable (stoppable()).
+stopped one, is said instead of recording an empty stand for days. A noise in the
+read can hide a watch that runs, or give a rate it does not beat at, which would
+then be held for days. So since 1.1.0 the sound of a read that leaves the rate in
+doubt is read again without its first seconds (_read_again); where that settles
+nothing the bench listens a second time, and a third where two gave two rates
+(settled). While the first read listens, its latest reading is the run's summary
+(never `done`, and no trend: the run's own trend starts with the recording), and
+each summary says whether the recorder will be stoppable (stoppable()).
 
 Open Timegrapher 1.2.0 prints `record/3`: where a take hears no watch, its check's
 `bph` is the rate set, or null on Auto (so a first read of an empty stand gives no
@@ -127,7 +131,7 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -152,6 +156,12 @@ FIRST_FILE, FIRST_ERROR_FILE, FIRST_LIVE_FILE = "first-read.json", "first-read.e
 HUM_BPH = 72000                          # a timing microphone's own 1 kHz line, with no watch (Timegrapher #2112)
 MIN_BPH, MAX_BPH = 3600, 144000          # a beat rate the server keeps (as a result's `bph`)
 FIRST_READ, RECORDING = "first_read", "recording"
+LISTENS_AT_MOST = 3                      # 1.1.0: how often a first read listens for one beat rate (settled)
+AGAIN_DIR = "read-again"                 # where its sound is read again, in FOLDER.bridge (_read_again),
+AGAIN_FROM_S = (10, 20)                  # from these seconds on,
+AGAIN_WITHIN_S = 60.0                    # and for how long at most, in all
+SAME_S_PER_DAY = 30.0                    # two readings of the same beats differ by a few seconds a day at most
+SURE_S_PER_DAY = 1000.0                  # few watches are further out than this; a beat rate read wrong is
 # 0.9.1: how often a recording test's live file is read for its own trend (Sampler). Timegrapher
 # replaces the file about once a second of sound, and after 1.1.0 keeps only the newest reading
 # of each second for sure, so it is read twice as often and no reading is missed.
@@ -174,13 +184,19 @@ class RunError(Exception):
         self.code = code
 
 
+class ListenAgain(Exception):
+    """A run's first read settled no beat rate yet, for the reason given, and is to listen once
+    more (1.1.0: settled)."""
+
+
 class NoResult(Exception):
     """The recorder ended and left no power-reserve/1 document to post."""
 
 
 class NotYet(Exception):
     """The recorder's document is there and cannot be read this instant (another
-    program has it): not the same as no document. It is read again on a later round."""
+    program has it): not the same as no document. It is read again on a later round. So is
+    (1.1.0) a first read's whose sound is being read again."""
 
 
 @dataclass
@@ -210,6 +226,8 @@ class Run:
     # test: prune never deletes them, and `bench-bridge status` lists them for a person.
     result_refused: bool = False
     broke_off: int = 0            # 1.1.0: how often its recording broke off and was started again
+    # 1.1.0: the beat rate each listen of its first read gave so far, None where it gave none (settled).
+    heard: list = field(default_factory=list)
 
     @property
     def bridge_dir(self) -> Path:
@@ -592,6 +610,7 @@ def finish(run: Run, state: str, *, result_refused: bool = False) -> None:
     _children.pop(run.id, None)
     _unread.pop(run.id, None)
     _unread_said.discard(run.id)
+    _again.pop(run.id, None)
     _forget_trend(run.id)                 # 0.9.1: not read again, and not held in memory
     if not keep(run):
         _ended[run.id] = (run.state, run.ended_at, run.result_refused)
@@ -716,14 +735,16 @@ def start_over(run: Run) -> None:
     with _trend_lock:
         _saved_key.pop(run.id, None)
         _trends[run.id] = (run.bridge_dir, trend.new())
-    run.phase, run.bph, run.first_clipped, run.stop_file = FIRST_READ, None, None, ""
+    run.phase, run.bph, run.first_clipped, run.stop_file, run.heard = FIRST_READ, None, None, "", []
 
 
 def end_first_read(run: Run) -> None:
     """End a run's first read and remove it, for another in its place (1.0.0): its microphone
     was set while it listened (gain.py), and only a take of one loudness is read; or (1.1.0)
-    it broke off, or the recorder after it did."""
+    it broke off, or the recorder after it did, or it settled no beat rate (settled)."""
     end(run)
+    run.first_clipped = None
+    _again.pop(run.id, None)
     timegrapher.clear(run.bridge_dir / FIRST_READ_DIR)
     with contextlib.suppress(OSError):          # the new read replaces it all the same
         (run.bridge_dir / FIRST_LIVE_FILE).unlink()
@@ -748,8 +769,10 @@ def begin_recording(settings: config.Settings, cmd: list, run: Run) -> int:
     return that rate. Raises RunError when the read found none (`no_rate`, nothing is
     recorded), when Timegrapher printed no document for it (`timegrapher_failed`, or since
     0.9.7 `microphone_missing` when Timegrapher no longer lists the station's microphone),
-    or when the recorder's state could not be written (the recorder is then ended); and
-    NotYet when the read's document is there but cannot be read this instant."""
+    or when the recorder's state could not be written (the recorder is then ended);
+    ListenAgain when it is to listen once more before anything is held (1.1.0: settled); and
+    NotYet when the read's document is there but cannot be read this instant, or while its sound
+    is read again (1.1.0: _surest)."""
     station = station_for(settings, run.station)
     try:
         document = _first_document(run)
@@ -760,11 +783,12 @@ def begin_recording(settings: config.Settings, cmd: list, run: Run) -> int:
             raise RunError(f"Timegrapher does not see {name}'s microphone on this computer, so "
                            "the first read heard nothing.", "microphone_missing") from None
         raise
+    document = _surest(cmd, run, document)                    # 1.1.0
     run.first_clipped = clipped_share_of_take(document)       # 0.9.9: kept with the state below
     if run.first_clipped is not None:
         log.warning("run %s: its first read's sound clipped on %.0f%% of beats", run.id,
                     100.0 * run.first_clipped)
-    rate = first_rate(document)
+    rate = settled(document, run.heard)
     if station is None:
         raise RunError(f"This bench has no station {run.station!r} now.", "no_station")
     args = ["record", str(run.folder), "--position", run.position, "--power-reserve", "--json",
@@ -792,23 +816,138 @@ def begin_recording(settings: config.Settings, cmd: list, run: Run) -> int:
     return rate
 
 
+def settled(document: dict, heard: list) -> int:
+    """The beat rate a run is held at (1.1.0), from what its first read gave (_surest) and what the ones
+    before it did (`heard`: a rate, or None for none; this one's is added).
+
+    One read is enough where Timegrapher measured a watch whole at its rate: seconds a day, within what
+    a watch can be out by, and an amplitude. Where it did not, the rate can be a wrong one, and it would
+    be held for days. So the bench then listens again, in a take of its own, and what two listens agree on
+    is the answer: a rate, or that there is none. A watch whose amplitude Timegrapher never finds is
+    held at the rate it gave twice. Raises ListenAgain, or RunError `no_rate` where two gave none or
+    three gave no two alike."""
+    rate, odd = _rate_and_doubt(document)
+    twice = rate in heard
+    heard.append(rate)
+    if rate is not None and (twice or not odd):
+        return rate
+    if twice:
+        raise RunError(f"Two listens of {FIRST_READ_S} seconds gave no beat rate to hold: the last {odd}.", "no_rate")
+    if len(heard) >= LISTENS_AT_MOST:
+        each = ", ".join("none" if one is None else f"{one:,} bph" for one in heard)
+        raise RunError(f"{len(heard)} listens of {FIRST_READ_S} seconds gave no two beat rates alike ({each}), so "
+                       "there is none to hold.", "no_rate")
+    raise ListenAgain(f"The {'first' if len(heard) == 1 else 'next'} {FIRST_READ_S} seconds {odd}.")
+
+
+def _rate_and_doubt(document: dict) -> tuple:
+    """The beat rate a first read gave (None for none), and what puts it in doubt ("" for nothing)."""
+    try:
+        bph = first_rate(document)
+    except RunError as exc:
+        return None, str(exc)
+    check = document["check"]
+    rate = number(check.get("rate_s_per_day"))
+    if rate is None:
+        return bph, f"gave {bph:,} bph with no rate in seconds a day"
+    if abs(rate) > SURE_S_PER_DAY:
+        return bph, f"gave {bph:,} bph, {abs(rate):,.0f} seconds a day {'fast' if rate > 0 else 'slow'}"
+    return bph, "" if number(check.get("amplitude_deg")) is not None else f"gave {bph:,} bph with no amplitude"
+
+
+def _surest(cmd: list, run: Run, document: dict) -> dict:
+    """The document to take a run's beat rate from (1.1.0): its first read's own, or where that leaves the
+    rate in doubt the best of what the same sound gives read again (_read_again). That takes a second
+    or two, and more on a busy computer with several stands at it, since what made one stand's sound hard
+    to read was heard by all of them. So it is done beside the loop, which goes on asking for work: NotYet
+    until it is there."""
+    if not _rate_and_doubt(document)[1]:
+        return document
+    if run.id not in _again:
+        found = []
+        thread = threading.Thread(target=lambda: found.append(_read_again(cmd, run, document)), daemon=True,
+                                  name="read again")
+        _again[run.id] = thread, found
+        thread.start()
+    thread, found = _again[run.id]
+    if thread.is_alive():
+        raise NotYet("its sound is read again")
+    return found[0] if found else document
+
+
+# run id -> (the thread that reads its first read's sound again, what it found), until another first
+# read begins (end_first_read) or the run ends (finish).
+_again = {}
+
+
+def _read_again(cmd: list, run: Run, document: dict) -> dict:
+    """What the sound of a first read gives that left the beat rate in doubt: the document that settles
+    it, or the best one.
+
+    On Auto Timegrapher takes the rate from a take's first ten seconds. One loud noise in them, and
+    1.2.0 read a 28,800 bph watch as 14,400 or 12,000 bph with no amplitude, or heard no watch, as
+    1.0.1 and 1.1.0 did, however long the take went on. So the sound is read again from its 10th
+    second and from its 20th, as Timegrapher 1.1.0 and later can cut it.
+
+    A watch with one side far quieter is named at half its rate from wherever it is read, so the last
+    try is at twice the rate named. It must then find the same seconds a day, as the same beats give
+    them: 1.1.0 can measure a watch whole at one and a half times its rate, but hundreds of seconds out.
+
+    Where nothing measures a watch whole, the highest rate named is the best one, as beats that were
+    not heard make a rate too low. No microphone is opened for any of it."""
+    folder, found, until = run.bridge_dir / AGAIN_DIR, [document], time.monotonic() + AGAIN_WITHIN_S
+
+    def whole(sound: str, name: str, bph: int | None = None) -> bool:
+        found.append(timegrapher.record(cmd, folder / name, position=run.position, seconds=FIRST_READ_S,
+                                        audio_file=sound, bph=bph, lift=run.lift, quiet=True,
+                                        timeout=max(1.0, until - time.monotonic())))
+        return not _rate_and_doubt(found[-1])[1]
+
+    def named(one: dict) -> int:
+        return _rate_and_doubt(one)[0] or 0
+
+    def out_by(one: dict) -> float | None:
+        return number(one["check"].get("rate_s_per_day"))
+
+    log.info("run %s: its first read %s; its sound is read again", run.id, _rate_and_doubt(document)[1])
+    try:
+        timegrapher.clear(folder)
+        sounds = []
+        for from_s in AGAIN_FROM_S:
+            sounds.append(timegrapher.excerpt(cmd, str(document["take"]), folder / f"from {from_s} s.flac",
+                                              from_s=from_s, timeout=max(1.0, until - time.monotonic())))
+            if whole(sounds[-1], f"from {from_s} s"):
+                return found[-1]
+        best = max(found, key=named)
+        if (named(best) and out_by(best) is not None and whole(sounds[0], "at twice the rate", 2 * named(best))
+                and abs(out_by(found[-1]) - out_by(best)) <= SAME_S_PER_DAY):
+            return found[-1]
+        return best
+    except (timegrapher.TimegrapherError, LookupError, OSError, TypeError) as exc:
+        log.info("run %s: its sound could not be read again, as by a Timegrapher before 1.1.0 (%s)", run.id,
+                 getattr(exc, "code", type(exc).__name__))
+        return max(found, key=named)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def first_rate(document) -> int:
     """The beat rate a run's first read found (0.9.0), from Timegrapher's own check of
     the take, on Auto. Only where it heard a regular beat (`watch_heard`, its timing
     scatter under 2% of a beat), as a whole number of beats an hour the server keeps,
     and never 72,000: a timing microphone's own 1 kHz USB line reads as a 72,000 beat
     with no watch on the stand (Timegrapher #2112, where the stand's noise alone gave
-    72,000), and a rate held wrong spoils the whole run. Raises RunError `no_rate`."""
+    72,000), and a rate held wrong spoils the whole run. Raises RunError `no_rate`, which says
+    what the read did instead."""
     check = document.get("check") if isinstance(document, dict) else None
     if not isinstance(check, dict) or check.get("watch_heard") is not True:
-        raise RunError(f"The first {FIRST_READ_S} seconds heard no regular beat, so there is no beat "
-                       "rate to hold.", "no_rate")
+        raise RunError("heard no regular beat", "no_rate")
     bph = number(check.get("bph"))
     if bph is None or not bph.is_integer() or not MIN_BPH <= bph <= MAX_BPH:
-        raise RunError(f"The first {FIRST_READ_S} seconds gave no beat rate.", "no_rate")
+        raise RunError("gave no beat rate", "no_rate")
     if int(bph) == HUM_BPH:
-        raise RunError(f"The first {FIRST_READ_S} seconds heard 72,000 bph, which is what a timing "
-                       "microphone's own hum reads as with no watch on the stand.", "no_rate")
+        raise RunError("heard only 72,000 bph, which is what a timing microphone's own hum reads as with "
+                       "no watch on the stand", "no_rate")
     return int(bph)
 
 

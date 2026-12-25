@@ -253,14 +253,14 @@ class TestTheRule(GainCase):
                 self.assertTrue(setting.look())
                 self.assertEqual((self.level(), setting.changes()), (11.0, "level down 12 dB to 11 dB"))
             with self.assertLogs("bench_bridge", "INFO") if broken == 1 else contextlib.nullcontext() as said:
-                setting.broke_off()
+                setting.take_lost()
             if broken == 1:
                 self.assertIn("level down 12 dB to 11 dB", said.output[0])
-                self.assertTrue(said.output[0].endswith("; the take broke off"))
-            self.assertEqual((setting.broken, self.level()), (broken, 11.0))      # nothing is put back
+                self.assertTrue(said.output[0].endswith("; the take came to nothing"))
+            self.assertEqual((setting.lost, self.level()), (broken, 11.0))        # nothing is put back
         setting._ready()                                          # and this one is set as a first one is
         self.assertEqual((setting.takes, setting.how, setting.changed), (4, "", False))
-        setting.broken = 0
+        setting.lost = 0
         setting._ready()
         self.assertEqual(setting.how, gain.OFTEN_ENOUGH)
         # The reading that comes of it heard no watch: the level goes back to where it was found.

@@ -138,7 +138,8 @@ What 1.2 changes at the bench:
   from the test's start, and its hours have none; the bridge sends the rate Timegrapher hears
   instead (`bph_heard`), so the back office can say what the watch beats at. Such a test
   measures nothing: abandon it and start it again with the bench quiet. Before 1.2 such a
-  test could show a rate that meant nothing.
+  test could show a rate that meant nothing. Since 1.1.0 the bridge makes sure of a rate it has
+  reason to doubt before it holds it (see "Sure of the beat rate").
 - **A new ending.** A stop the recorder's live check found that the saved sound does not
   show now ends a test as `stop_not_confirmed`: the watch still ran, and its run time is at
   least that. The bridge has known it since 0.9.1, and the console says it in words.
@@ -219,7 +220,7 @@ hours pass.
   lock another rate and end the test "stopped" while the watch still ran (Timegrapher issue
   #2496). A rate held wrong would spoil the whole run, so a first read that heard no regular
   beat, or heard only 72,000 bph (what a timing microphone's own 1 kHz line reads as with no
-  watch on the stand, Timegrapher #2112), records nothing: the test fails as `no_rate`. The
+  watch on the stand, Timegrapher #2112), gives none, and nothing is recorded without one. The
   stand's microphone is set as they begin (1.0.0), which can start them again, and stays as it is
   then for the whole test. A first read whose sound clips all the same says so in the bridge's
   window (see "Sound that clips"), and the test records. While the first read listens its latest
@@ -227,6 +228,21 @@ hours pass.
   counts from the recorder's first beat, about a minute after the start. Keep the bench quiet
   in those first 45 seconds: with Open Timegrapher 1.2 a test held at a rate the watch does not
   beat at shows no figures at all, and is started again (see "Moving to Open Timegrapher 1.2").
+- **Sure of the beat rate** (1.1.0). One loud noise in the first ten seconds of a first read, a
+  door or a dropped tool, can make Timegrapher name a rate the watch does not beat at (1.2.0 read
+  a 28,800 bph watch as 14,400 bph, or 12,000), or hear no watch where one runs. Such a read does
+  not measure the watch whole: it gives no amplitude, no rate in seconds a day, or one more than
+  1,000 seconds a day out. So a rate that comes without them is not held yet.
+  First the bridge reads the same sound again without its first 10 seconds, then without its
+  first 20, and at last at twice the rate named, since a watch with one side far quieter is named
+  at half its rate. It opens no microphone for that and takes a few seconds; the first reading
+  that measures the watch whole gives the rate. It takes Timegrapher 1.1.0 or later, which can
+  cut a recording.
+  Where none does, the bridge listens for another 45 seconds, in a new take, and a third time
+  where those two differ. What two of them agree on is the answer: a beat rate, which is then
+  held (so a watch whose amplitude Timegrapher never finds is tested all the same), or none, and
+  the test fails as `no_rate`. An empty stand is therefore said after about a minute and a half.
+  The window says each time why it listens again.
 - **A station** is one stand and its microphone. `setup` names the stand on the bench's
   microphone ("Stand 1" by default) and the position it holds the watch in. The bridge reports
   its stations to the server when it starts; which microphone a station is never leaves this
@@ -399,8 +415,8 @@ microphone is opened once. After three times the next take stands, whatever it s
   ten minutes (`bench-bridge gain` says so). Nor is one touched while a recording is read in its
   place (`--file`), or by `clock`, `selftest` and `stations`.
 - A bridge that is closed while it sets a test's microphone does not start that first read again
-  when it is back. It is read with the change in it, which can end the test as `no_rate`: start
-  the test again.
+  when it is back. It is read with the change in it, and since 1.1.0 read or listened to again
+  where that gave no sure beat rate.
 - Where Windows will not show or change a microphone's controls the take goes on with it as it is,
   and the log says why.
 
@@ -578,11 +594,14 @@ which no first read may take a rate from; one plays a 21,600 bph recording held 
 which from 1.2.0 reads no rate and names the rate heard; two read a recording made far too loud
 for its input, one as a check and one played back as a Power Reserve run, whose clipped share
 must reach the reading, the live view, the hour and the result; and one asks for a take on a microphone
-that is not there, which must say it is missing (it opens no microphone); and one plays a
+that is not there, which must say it is missing (it opens no microphone); one plays a
 recording at its real speed while a made-up microphone is set: the bridge must be able to read
-the take's sound while the program writes it, and to start the take again in the same folder.
+the take's sound while the program writes it, and to start the take again in the same folder;
+and two are watches it does not measure whole at first, one with a loud noise in its first half
+second and one with one side far quieter, whose own sound must still give the rate they beat at.
 `tests/test_run.py` holds `run`, `tests/test_live.py` the live view, `tests/test_power_reserve.py`
-the Power Reserve Tests, `tests/test_gain.py` the setting of the microphones,
+the Power Reserve Tests, `tests/test_first_read.py` what settles a test's beat rate,
+`tests/test_gain.py` the setting of the microphones,
 `tests/test_breaks_off.py` what starts again by itself, `tests/test_microphones.py` what the server
 is told of the microphones and `tests/test_stand_in.py` the stand-in's own promises to the other
 tests. No test touches a real microphone, or this computer's log:

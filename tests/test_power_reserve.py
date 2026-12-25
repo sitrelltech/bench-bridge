@@ -56,6 +56,8 @@ What these hold:
     then ends the test once it records; Abandon ends it; it carries on across a
     restart of the bridge; and a recorder whose state cannot be written after it is
     ended and never started again;
+  * since 1.1.0 (test_first_read.py), a first read that settles no beat rate is listened to
+    again, three times at most, so none of these failures is decided on 45 seconds alone;
   * since 0.9.3, a clock that steps back never holds a running test's summaries (and
     with them Stop and Abandon); setup moves the first stand with the bench's own
     microphone, and `stations remove` takes a name; a latest figure the server would
@@ -88,6 +90,11 @@ def _first_read(argv) -> bool:
         return False
     folder = Path(argv[1])
     return folder.name == runs.FIRST_READ_DIR and folder.parent.name.endswith(".bridge")
+
+
+def _read_again(argv) -> bool:
+    """A first read's sound cut, or read again (1.1.0: runs._read_again)."""
+    return argv[:1] == ["excerpt"] or argv[:1] == ["record"] and runs.AGAIN_DIR in Path(argv[1]).parts
 
 
 class PowerReserveCase(unittest.TestCase):
@@ -144,13 +151,19 @@ class PowerReserveCase(unittest.TestCase):
     def records(self) -> list:
         """Every recorder started, and every take `stations` listened with; not `record
         --help`, which (0.7.0) only asks whether this Timegrapher can stop a recording
-        when asked, and not a test's first read (0.9.0: first_reads)."""
+        when asked, and not a test's first read (0.9.0: first_reads), nor its sound read again
+        (1.1.0: read_again)."""
         return [argv for argv in self.bench.timegrapher_runs()
-                if argv[:1] == ["record"] and "--help" not in argv and not _first_read(argv)]
+                if argv[:1] == ["record"] and "--help" not in argv and not _first_read(argv)
+                and not _read_again(argv)]
 
     def first_reads(self) -> list:
         """Every test's first read (0.9.0): a take into the run's own first-read folder."""
         return [argv for argv in self.bench.timegrapher_runs() if _first_read(argv)]
+
+    def read_again(self) -> list:
+        """Every command that cut a first read's sound or read it again (1.1.0)."""
+        return [argv for argv in self.bench.timegrapher_runs() if _read_again(argv)]
 
 
 class TestTheFirstRead(PowerReserveCase):
@@ -191,19 +204,20 @@ class TestTheFirstRead(PowerReserveCase):
         self.server.queue.append(support.a_run())
         code, text = self.run_until(lambda: bool(self.server.failed))
         self.assertEqual(self.server.failed, [(support.RUN_ID, "no_rate")])
-        self.assertEqual((len(self.first_reads()), self.records()), (1, []))
+        self.assertEqual((len(self.first_reads()), self.records()), (2, []))    # 1.1.0: it listened again first
         self.assertEqual(self.states()[support.RUN_ID].state, "failed")
         self.assertEqual(self.server.results, {})
-        self.assertIn("heard no regular beat", text)
-        self.assertIn("Nothing is recording.", text)
+        self.assertIn("The first 45 seconds heard no regular beat. It listens for another 45 seconds", text)
+        self.assertIn("Two listens of 45 seconds gave no beat rate to hold: the last heard no regular beat. "
+                      "Nothing is recording. Check that the watch is wound", text)
 
     def test_a_first_read_of_72000_bph_is_a_microphones_own_hum_and_records_nothing(self):
         os.environ["FAKE_TG_BPH"] = "72000"
         self.server.queue.append(support.a_run())
         code, text = self.run_until(lambda: bool(self.server.failed))
         self.assertEqual(self.server.failed, [(support.RUN_ID, "no_rate")])
-        self.assertEqual(self.records(), [])
-        self.assertIn("72,000 bph", text)
+        self.assertEqual((len(self.first_reads()), self.records()), (2, []))
+        self.assertIn("the last heard only 72,000 bph, which is what a timing microphone's own hum reads as", text)
 
     def test_a_first_read_that_timegrapher_ends_with_an_error_records_nothing(self):
         self.bench.scenario("fail")                     # the take stops with an error: no document
@@ -591,7 +605,7 @@ class TestSoundThatClipped(PowerReserveCase):
         self.server.queue.append(support.a_run())
         code, text = self.run_until(lambda: bool(self.server.failed))
         self.assertEqual((self.server.failed, self.records()), ([(support.RUN_ID, "no_rate")], []))
-        self.assertIn("heard no regular beat, so there is no beat rate to hold. Nothing is recording.", text)
+        self.assertIn("gave no beat rate to hold: the last heard no regular beat. Nothing is recording.", text)
         self.assertIn("start the test again. The sound clipped on 100% of beats. " + cli.WHERE_TO_LOOK, text)
 
 

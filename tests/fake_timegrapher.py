@@ -60,6 +60,16 @@ FAKE_TG_BPH (0.9.0, default 28800) is the beat rate a take that hears the watch
 reports in its `check`, as Auto finds it. A Power Reserve run given `--bph N` holds
 N: its live reading, its settings and its check say N, as Timegrapher's do.
 
+FAKE_TG_READS (1.1.0) is what the checks of the first takes say in place of the usual, one object of
+their fields a take, in the order they end: [{"bph": 14400, "amplitude_deg": null}, {}] is a wrong rate
+with no amplitude and then a usual one, as are all after it. A take that breaks off or is ended
+does not count. The count is kept beside the run log.
+
+FAKE_TG_AGAIN (1.1.0) is the same for a take's sound read again: from 1.1.0 `excerpt` writes a take's
+sound, or the part from `--from S` on, to a file (here, what the take's check said), and `record
+--file` with that file reads it. Unset, it gives what the take gave, and at a rate set (`--bph`) no
+watch. "fail" in place of an object is an error. Before 1.1.0 there is no `excerpt` (exit 2).
+
 FAKE_TG_CLIPPED (0.9.9, default 0) is the share of a take's beats whose sound clipped: its
 check's `clipping`, its reading's and its live reading's `clipped_fraction`, and over 1% the
 caveat `clipped` with it as `fraction`, a watch heard or not, as every version of Timegrapher
@@ -356,15 +366,24 @@ def _breaks_off(which: str):
     """The second this recording breaks off at, or None: the first so many do (FAKE_TG_BREAKS for
     takes, FAKE_TG_PR_BREAKS for Power Reserve runs' recorders)."""
     left = int(os.environ.get(which, "0"))
-    if not left:
+    if not left or _before_this_one(which) >= left:
         return None
+    return float(os.environ.get("FAKE_TG_BREAK_S", "1"))
+
+
+def _in_turn(which: str):
+    """What the list `which` says for this run, the first for the first that asks, or {}."""
+    turns = json.loads(os.environ.get(which, "[]"))
+    return dict(enumerate(turns)).get(_before_this_one(which), {}) if turns else {}
+
+
+def _before_this_one(which: str) -> int:
+    """How many runs asked this of the same count before this one did."""
     with _alone(os.environ["FAKE_TG_ARGV_LOG"]):
         count = Path(f"{os.environ['FAKE_TG_ARGV_LOG']}.{which}")
-        broken = int(count.read_text("ascii")) if count.is_file() else 0
-        if broken >= left:
-            return None
-        count.write_text(str(broken + 1), "ascii")
-    return float(os.environ.get("FAKE_TG_BREAK_S", "1"))
+        before = int(count.read_text("ascii")) if count.is_file() else 0
+        count.write_text(str(before + 1), "ascii")
+    return before
 
 
 def _power_reserve(folder: Path, args, scenario: str) -> int:
@@ -588,6 +607,19 @@ def main(argv) -> int:
         sys.stderr.write("measuring the clock (stand-in)\n")
         return 0
 
+    if command == "excerpt":
+        if not CAN_STOP:
+            sys.stderr.write("error: unrecognized subcommand 'excerpt'\n")
+            return 2
+        out, said = Path(_option(args, "--out")), Path(args[0]).parent / "fake_state.json"
+        if out.exists() or not said.is_file():
+            sys.stderr.write("error: that file is already there, or there is no sound to cut (stand-in)\n")
+            return 1
+        out.write_text(json.dumps(json.loads(said.read_text("utf-8"))["check"]), encoding="utf-8")
+        _print({"schema": "timegrapher.excerpt/1", "software": SOFTWARE, "out": str(out),
+                "from_s": float(_option(args, "--from", "0"))})
+        return 0
+
     if command == "record" and "--power-reserve" in args:
         if _on_microphone(args):
             PR_CLIPPED = 1.0 if fake_winmic.peak(fake_winmic.microphones()[_on_microphone(args)]) >= 0 else 0.0
@@ -599,6 +631,18 @@ def main(argv) -> int:
         held, refused = _hold(args)
         if refused is not None:
             return refused
+        if _option(args, "--file", "").endswith(".flac"):      # a take's sound, as `excerpt` above wrote it
+            again = _in_turn("FAKE_TG_AGAIN")
+            if again == "fail":
+                sys.stderr.write("error: the sound could not be read (stand-in)\n")
+                return 1
+            check = json.loads(Path(_option(args, "--file")).read_text("utf-8"))
+            if held:
+                check.update(watch_heard=False, bph=held, rate_s_per_day=None, amplitude_deg=None)
+            _print({"schema": RECORD_SCHEMA, "software": SOFTWARE, "take": str(folder / "again"),
+                    "library_watch": None, "session_file": None, "position": position, "wind_h": None,
+                    "seconds": seconds, "check": {**check, **again}})
+            return 0
         sys.stderr.write(f"recording {position} for {seconds} s (stand-in)\n")
         if scenario == "fail":
             sys.stderr.write("error: no input device found\n")
@@ -678,6 +722,8 @@ def main(argv) -> int:
                      beat_error_ms=-0.31 if heard else None,
                      clipping=_clipping(whole, int(seconds * found / 3600), -6.0 if heard else -48.0))
         check.update(_measured(found if heard else None, check["rate_s_per_day"]))
+        check.update(_in_turn("FAKE_TG_READS"))
+        (folder / "fake_state.json").write_text(json.dumps({**state, "check": check}), encoding="utf-8")
         _print({"schema": RECORD_SCHEMA, "software": SOFTWARE, "take": str(take),
                 "library_watch": None, "session_file": str(folder / "session.toml"),
                 "position": position, "wind_h": None, "seconds": seconds, "check": check})
