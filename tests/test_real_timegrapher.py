@@ -525,6 +525,14 @@ class TestTheBeatRateOfARealSound(unittest.TestCase):
     def test_a_watch_that_is_that_slow(self):
         self.assertEqual(self.settles(self.synthetic(18000)), ((18000, ""), (18000, ""), True))
 
+    def test_one_that_is_with_noises_about_it(self):
+        # They leave it two thirds of the beats of 36,000 bph, from the 10th second and from the 20th.
+        _knocks(self.synthetic(18000), self.root / "knocks.wav", 24.5, 35.5)
+        with self.assertLogs("bench_bridge", "INFO") as said:
+            self.assertEqual(self.settles(self.root / "knocks.wav"), ((18000, ""), (18000, ""), True))
+        some = re.findall(r"its sound has 6\d of 100 beats of 36,000 bph from its second (\d+) on", str(said.output))
+        self.assertEqual(some, ["10", "20"] if self.cuts else [], said.output)
+
     def test_watches_with_no_amplitude(self):
         for bph, sure in ((25200, self.cuts), (14400, False)):        # a slow one is listened to again
             with self.subTest(bph=bph):

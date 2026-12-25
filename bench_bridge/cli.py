@@ -1382,7 +1382,7 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
     line), or the test is failed as no_rate (_begin_recording). Since 1.1.0 a first read or a
     recorder that stopped with an error in the test's first minutes is started again (_starts_again),
     and a first read that settled no beat rate is listened to again (runs.settled). One whose sound is
-    being read again is watched as one that listens (runs.reading_again).
+    being read again is watched as one that records (runs.listens).
 
     Since 0.9.4 `run` watches the tests on this computer whatever became of its stations
     report (_rounds). With start_recorders off (two stations on one microphone now), no
@@ -1410,7 +1410,7 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
             continue                            # its ending is known; only keeping it is left (0.8.5)
         setting = _being_set.get(run.id) if run.first_reading else None
         sets_again = setting is not None and setting.again and cmd is not None and start_recorders
-        listens = runs.running(run) or runs.reading_again(run)
+        listens = runs.listens(run)
         if force and run.first_reading and (sets_again or not listens) and run.id not in _unsent_fails:
             # What has just been handed over can be for this test's own stand, where staff abandoned
             # this one: so it is asked about before its microphone is opened again (1.1.0).
@@ -1458,7 +1458,7 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
                 time.time() + every if force else _next_due(due, time.time(), every))
             runs.keep(run)           # not kept: kept on a later round, the pace held from memory
             if _over_in_the_shop(run, answer):
-                recording = any(runs.running(r) or runs.reading_again(r) for r in runs.active(settings))
+                recording = any(runs.listens(r) for r in runs.active(settings))
             elif answer.get("stop") is True and run.stop_file and not run.stop_asked_at:
                 # 0.9.8: not before the recorder records (runs.recording_begun). Timegrapher
                 # refuses a stop file that is already there when it starts, so one made in the

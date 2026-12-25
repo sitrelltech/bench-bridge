@@ -18,7 +18,7 @@ What these hold:
     side far quieter makes a watch read as a slower one, even with an amplitude. A faster rate whose
     beats are nearly all there settles it, once none faster still is found from there. One that has only
     some of them is looked for from the 20th second too, and if it is no clearer there the sound tells
-    neither rate;
+    neither rate, unless the watch was measured whole at 18,000 bph or more, as many older ones are;
   * where none is there, a watch measured whole settles it, and so does one rate from all three places
     that is not a slow one, as on a watch Timegrapher finds no amplitude on. No microphone is opened for
     any of it, what records on the other stands goes first, and the bridge goes on asking for work
@@ -26,7 +26,7 @@ What these hold:
   * where its sound settles nothing, or a Timegrapher before 1.1.0 cannot cut a sound, it is followed by
     another first read, in a take of its own. What two of three agree on is the answer: a rate, which is
     held, or none, which ends the test. A slow rate that is not sure is none, however often it comes, and
-    a slow one is not sure with an amplitude as small as a watch heard from one side alone is given;
+    a slow one is not sure with a smaller amplitude than a watch wound up has;
   * one abandoned while its sound is read again is over at once, and another test on its stand starts
     only then;
   * a start again for the microphone's sake, or for a recording that broke off, uses up none of the
@@ -35,6 +35,7 @@ What these hold:
   * the window and the log say why it listens again.
 """
 
+import ctypes
 import json
 import os
 import subprocess
@@ -291,22 +292,36 @@ class TestTheBestOfOneSound(unittest.TestCase):
                 (half, [some, WHOLE, NO_WATCH, NO_WATCH], WHOLE, True, [(28800, 10), (28800, 20), *and_on]),
                 (half, [whole(beats_found=72), doubtful(28800), NO_WATCH, NO_WATCH], doubtful(28800), True,
                  [(28800, 10), (28800, 20), *and_on]),
-                # Nor are they there: this sound tells no rate, however whole the slower one is.
+                # Nor are they there: this sound tells no rate.
                 (half, [some, NO_WATCH, NO_WATCH], half[0], None, [(28800, 10), (28800, 20), (21600, 10)]),
                 (half, [some, some, NO_WATCH], half[0], None, [(28800, 10), (28800, 20), (21600, 10)]),
                 # One with no seconds a day can be the watch as well, and is never taken for it.
                 (half, [some, whole(rate_s_per_day=None, beats_found=100), NO_WATCH], half[0], None,
                  [(28800, 10), (28800, 20), (21600, 10)]),
-                ([whole(18000)], [whole(36000, rate_s_per_day=None), NO_WATCH, NO_WATCH], whole(18000), None,
-                 [(36000, 10), (36000, 20), (27000, 10)]),
+                ([whole(12000)], [whole(24000, rate_s_per_day=None), NO_WATCH, NO_WATCH], whole(12000), None,
+                 [(24000, 10), (24000, 20), (18000, 10)]),
                 (half, [whole(rate_s_per_day=36.0, beats_found=105), NO_WATCH], half[0], False,
                  [(28800, 10), (21600, 10)]),
                 (half, [some, whole(beats_found=111), NO_WATCH], half[0], None,         # 92.5 of 100
                  [(28800, 10), (28800, 20), (21600, 10)]),
+                ([whole(12000)], [NO_WATCH, whole(18000, beats_found=66), NO_WATCH], whole(12000), None,
+                 [(24000, 10), (18000, 10), (18000, 20)]),
+                # But one measured whole at 18,000 bph or more is taken at its word, however wide it swings:
+                # many older watches do beat there, and noises make some of the beats of 36,000 bph too.
+                ([whole(18000)], [whole(36000, beats_found=110)] * 2 + [NO_WATCH], whole(18000), True,
+                 [(36000, 10), (36000, 20), (27000, 10)]),
+                ([whole(18000, amplitude_deg=137.0)], [NO_WATCH, whole(27000, beats_found=80), NO_WATCH],
+                 whole(18000, amplitude_deg=137.0), True, [(36000, 10), (27000, 10), (27000, 20)]),
+                ([NO_WATCH, NO_WATCH, whole(18000)], [whole(36000, beats_found=110)] * 2 + [NO_WATCH],
+                 whole(18000), True, [(36000, 10), (36000, 20), (27000, 10)]),
+                ([whole(14400)], [NO_WATCH, whole(21600), NO_WATCH, whole(32400, beats_found=100), NO_WATCH],
+                 whole(21600), True, [(28800, 10), (21600, 10), (43200, 10), (32400, 10), (32400, 20)]),
+                # Unless nearly all of a faster one's are there.
+                ([whole(18000)], [whole(36000, beats_found=110), doubtful(36000), NO_WATCH], doubtful(36000), True,
+                 [(36000, 10), (36000, 20), (54000, 10)]),
+                # Nor is a slower one taken at it, however wide it swings.
                 ([whole(14400)], [some, NO_WATCH, NO_WATCH], whole(14400), None,
                  [(28800, 10), (28800, 20), (21600, 10)]),
-                ([whole(18000)], [NO_WATCH, whole(27000, beats_found=80), NO_WATCH], whole(18000), None,
-                 [(36000, 10), (27000, 10), (27000, 20)]),
                 ([doubtful(18000)] * 3, [doubtful(36000, beats_found=127), NO_WATCH, NO_WATCH], doubtful(18000),
                  None, [(36000, 10), (36000, 20), (27000, 10)]),
                 # The other faster one can still be the watch's.
@@ -366,14 +381,20 @@ class TestTheBestOfOneSound(unittest.TestCase):
         for first, answers, best in ((doubtful(14400), [gone], doubtful(14400)),
                                      (NO_WATCH, [doubtful(28800), gone], doubtful(28800)),
                                      (doubtful(28800), [doubtful(28800)] * 2 + [gone], doubtful(28800)),
+                                     (whole(14400), [gone], whole(14400)),
                                      (doubtful(14400), [doubtful(14400), whole(14400), NO_WATCH, gone], whole(14400)),
-                                     (whole(18000), [gone], whole(18000)),
-                                     (whole(14400), [WHOLE, gone], WHOLE),
+                                     (whole(14400), [whole(beats_found=105), gone], whole(14400)),
                                      (doubtful(12000), [doubtful(12000), doubtful(12000), doubtful(24000), NO_WATCH,
-                                                        gone], doubtful(24000)),
-                                     (whole(14400), [whole(beats_found=105), gone], whole(14400))):
+                                                        gone], doubtful(24000))):
             with self.subTest(first=first, answers=answers):
                 self.assertEqual(self.read_again(first, answers)[:2], (best, None))
+        # One measured whole at no slow rate is taken at its word all the same.
+        for first, answers, best in ((whole(18000, amplitude_deg=137.0), [gone], whole(18000, amplitude_deg=137.0)),
+                                     (whole(18000), [whole(36000, beats_found=110), gone], whole(18000)),
+                                     (NO_WATCH, [NO_WATCH, whole(18000), gone], whole(18000)),
+                                     (whole(14400), [WHOLE, gone], WHOLE)):
+            with self.subTest(first=first, answers=answers):
+                self.assertEqual(self.read_again(first, answers)[:2], (best, True))
 
     def test_where_no_sound_can_be_cut_a_watch_measured_whole_is_taken_at_its_word(self):
         # Timegrapher before 1.1.0 has no `excerpt`: there is nothing more to ask it.
@@ -410,6 +431,7 @@ class TestTheBestOfOneSound(unittest.TestCase):
             return best["check"], sure, reads
 
 
+@unittest.skipUnless(sys.platform == "win32", "only Windows is told which goes first")
 class TestWhatRecordsGoesFirst(unittest.TestCase):
     """One stand's sound is read again while the others record, and has time to spare; a recording has none."""
 
@@ -418,21 +440,28 @@ class TestWhatRecordsGoesFirst(unittest.TestCase):
             "k.GetPriorityClass.argtypes = [ctypes.c_void_p]; said = json.dumps({'class': k.GetPriorityClass(-1)}); "
             "out = sys.argv[1:][sys.argv[1:].index('--out') + 1] if '--out' in sys.argv else ''; "
             "_ = Path(out).write_text(said) if out else None; print(said)")
+    BEHIND, NOT_BEHIND = {"class": 0x4000}, {"class": 0x20}     # below normal, and normal
 
-    @unittest.skipUnless(sys.platform == "win32", "only Windows is told which goes first")
-    def test_a_sound_is_cut_and_read_behind_every_other_program(self):
-        cmd, usual = [sys.executable, "-c", self.SAYS], self.a_class([sys.executable, "-c", self.SAYS])
+    def test_a_sound_is_read_behind_the_other_programs_and_a_recording_never(self):
+        # Not even where the bridge is itself behind them, as one started by the task scheduler is: what a
+        # program like that starts goes there too, unless it is told otherwise.
+        kernel32, this = ctypes.WinDLL("kernel32"), ctypes.c_void_p(-1)
+        kernel32.GetPriorityClass.argtypes = [ctypes.c_void_p]
+        kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        self.addCleanup(kernel32.SetPriorityClass, this, kernel32.GetPriorityClass(this))
+        self.assertTrue(kernel32.SetPriorityClass(this, self.BEHIND["class"]))
+        cmd, take = [sys.executable, "-c", self.SAYS], {"position": "DU", "seconds": 45, "quiet": True}
         with tempfile.TemporaryDirectory() as tmp:
-            take = {"position": "DU", "seconds": 45, "audio_file": "sound.flac", "quiet": True}
-            self.assertEqual(timegrapher.record(cmd, Path(tmp) / "one", **take), {"class": usual})
-            self.assertEqual(timegrapher.record(cmd, Path(tmp) / "two", behind=True, **take), {"class": 0x4000})
-            cut = timegrapher.excerpt(cmd, "sound.flac", Path(tmp) / "cut.flac", from_s=10, timeout=60)
-            self.assertEqual(json.loads(Path(cut).read_text()), {"class": 0x4000})
-
-    @staticmethod
-    def a_class(cmd: list) -> int:
-        """How a program started from here with nothing said is treated."""
-        return json.loads(subprocess.run(cmd, stdout=subprocess.PIPE, check=True).stdout)["class"]
+            folder = Path(tmp)
+            self.assertEqual(json.loads(subprocess.run(cmd, stdout=subprocess.PIPE, check=True).stdout), self.BEHIND)
+            self.assertEqual(timegrapher.record(cmd, folder / "take", **take), self.NOT_BEHIND)
+            with open(folder / "said", "wb") as said:
+                self.assertEqual(runs._spawn(cmd, said, subprocess.DEVNULL).wait(60), 0)
+            self.assertEqual(json.loads((folder / "said").read_text()), self.NOT_BEHIND)
+            sound = {**take, "audio_file": "sound.flac", "behind": True}
+            self.assertEqual(timegrapher.record(cmd, folder / "again", **sound), self.BEHIND)
+            cut = timegrapher.excerpt(cmd, "sound.flac", folder / "cut.flac", from_s=10, timeout=60)
+            self.assertEqual(json.loads(Path(cut).read_text()), self.BEHIND)
 
 
 class FirstReadCase(PowerReserveCase):
@@ -729,6 +758,24 @@ class TestItListensAgain(FirstReadCase):
         code, text = self.run_until(self.over)
         self.assertEqual((self.held(), self.server.failed, len(self.first_reads())), (["18000"], [], 3), text)
         self.assertIn("18,000 bph found twice. Recording at that rate until the watch stops.", text)
+
+    def test_the_server_is_told_of_it_only_while_it_listens(self):
+        # Between two listens it is asked about it only where something else was handed over, which can be
+        # for its stand (TestTheNextOnItsStand): in every round, it would be told nothing new.
+        self.bench.reads(doubtful(18000), NO_WATCH, doubtful(18000))
+        listens, summary, now, told = runs.listens, backoffice.Client.run_summary, {}, []
+
+        def asked(run):
+            now[run.id] = listens(run)
+            return now[run.id]
+
+        def tells(client, rid, *args, **how):
+            told.append(now[rid])
+            return summary(client, rid, *args, **how)
+
+        with mock.patch.object(runs, "listens", asked), mock.patch.object(backoffice.Client, "run_summary", tells):
+            code, text = self.run_until(self.over)
+        self.assertEqual((self.held(), len(self.first_reads()), set(told)), (["18000"], 3, {True}), text)
 
     def test_three_that_all_differ_end_the_test(self):
         self.bench.reads(doubtful(18000), NO_WATCH, doubtful(21600))

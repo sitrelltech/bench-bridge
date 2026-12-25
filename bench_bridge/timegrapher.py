@@ -50,9 +50,10 @@ from .config import MAX_LIFT, MAX_SECONDS, MIN_LIFT, MIN_SECONDS, POSITIONS
 EXE_NAMES = ("timegrapher.exe", "timegrapher")
 USAGE = 2                   # what it answers to a command line it does not take: it always will
 WATCH_EVERY_S = 1.0         # Timegrapher replaces its live file about once a second
-# 1.1.0: how a command with time to spare is started: it gets what the recordings leave of the processor. Only Windows
-# has it.
-BEHIND = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+# 1.1.0: how a command with time to spare is started, so that it gets what the recordings leave of the processor,
+# and how every other is: a bridge that was itself started behind the other programs, as Windows' task scheduler
+# does, would have its recorders there too. Only Windows has these.
+BEHIND, NOT_BEHIND = (getattr(subprocess, f"{name}_PRIORITY_CLASS", 0) for name in ("BELOW_NORMAL", "NORMAL"))
 
 
 class TimegrapherError(Exception):
@@ -135,7 +136,7 @@ def _run(cmd: list, args: list, *, timeout: float, want_json: bool = True, quiet
         process = subprocess.Popen(
             [*cmd, *args], stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL if quiet else None,
-            stdin=subprocess.DEVNULL, shell=False, creationflags=BEHIND if behind else 0)
+            stdin=subprocess.DEVNULL, shell=False, creationflags=BEHIND if behind else NOT_BEHIND)
     except FileNotFoundError:
         raise TimegrapherError(f"Timegrapher could not be started ({cmd[0]}).",
                                "timegrapher_missing") from None
