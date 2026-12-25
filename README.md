@@ -233,8 +233,8 @@ hours pass.
   a 28,800 bph watch as 14,400 bph, or 12,000), or hear no watch where one runs. So a rate is held
   at once only where the read measured the watch whole, with an amplitude, at more than 18,000 bph.
   Any other is looked into first, in the sound of that same take. This opens no microphone, takes
-  a few seconds, and needs Timegrapher 1.1.0 or later, which can cut a recording: with an older
-  one a watch that was measured whole is taken at its word.
+  a few seconds, lets the other stands' recordings go first, and needs Timegrapher 1.1.0 or later,
+  which can cut a recording: with an older one a watch that was measured whole is taken at its word.
 - **In the same sound** the bridge leaves out the first 10 seconds, then the first 20, until the
   watch is measured whole. What it has then can still be too low a rate: noises make a watch read
   as a slower one (1.2.0 read 21,600 bph as 14,400 with a knock in each of the three places, as
@@ -250,7 +250,7 @@ hours pass.
 - **A rate counts as none** without seconds a day, with fewer than 80 of 100 beats it makes, or,
   below 18,000 bph, with more than 1,000 seconds a day. That is what a noise names. So does any rate
   where a faster one can still be the watch's: only 60 to 93 of 100 of its beats were found in either
-  place, or one of these reads failed, or they took longer than three minutes.
+  place, or one of these reads failed, or they took longer than five minutes.
 - **A slow one is held only when it is sure.** Few watches beat slower than 18,000 bph, and a faster
   one is read so, every time, with noises about it or with one side hardly heard. So below 18,000
   bph the watch must have been measured whole, with an amplitude of 150 degrees or more: a watch

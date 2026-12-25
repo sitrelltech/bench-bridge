@@ -50,6 +50,9 @@ from .config import MAX_LIFT, MAX_SECONDS, MIN_LIFT, MIN_SECONDS, POSITIONS
 EXE_NAMES = ("timegrapher.exe", "timegrapher")
 USAGE = 2                   # what it answers to a command line it does not take: it always will
 WATCH_EVERY_S = 1.0         # Timegrapher replaces its live file about once a second
+# 1.1.0: how a command with time to spare is started: it gets what the recordings leave of the processor. Only Windows
+# has it.
+BEHIND = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
 
 
 class TimegrapherError(Exception):
@@ -119,10 +122,10 @@ def _end(process) -> None:
 
 
 def _run(cmd: list, args: list, *, timeout: float, want_json: bool = True, quiet: bool = False,
-         watch=None):
+         watch=None, behind: bool = False):
     """Run one command. Standard output is captured; standard error goes to the
     console unless quiet (BENCH_BRIDGE_QUIET=1 quiets every command, for tests).
-    Returns the parsed document, or the text.
+    Returns the parsed document, or the text. With `behind` whatever records goes first (BEHIND).
 
     `watch`, when given, is called about every WATCH_EVERY_S seconds while the
     command runs. If it returns False the command is ended and Stopped is
@@ -132,7 +135,7 @@ def _run(cmd: list, args: list, *, timeout: float, want_json: bool = True, quiet
         process = subprocess.Popen(
             [*cmd, *args], stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL if quiet else None,
-            stdin=subprocess.DEVNULL, shell=False)
+            stdin=subprocess.DEVNULL, shell=False, creationflags=BEHIND if behind else 0)
     except FileNotFoundError:
         raise TimegrapherError(f"Timegrapher could not be started ({cmd[0]}).",
                                "timegrapher_missing") from None
@@ -258,7 +261,7 @@ def missing_words(device: str = "", stand: str = "") -> str:
 def record(cmd: list, folder: Path, *, position: str, seconds: int, device: str = "",
            audio_file: str = "", real_time: bool = False, live_file=None, watch=None,
            lift=None, quiet: bool = False, stand: str = "", bph: int | None = None,
-           timeout: float | None = None) -> dict:
+           timeout: float | None = None, behind: bool = False) -> dict:
     """Record one take into `folder` and return the recorder's document. With
     audio_file the recorder reads a recording in place of the microphone; with
     real_time as well it plays that recording back at its real speed (Timegrapher
@@ -275,8 +278,8 @@ def record(cmd: list, folder: Path, *, position: str, seconds: int, device: str 
     naming `stand`, the stand's name, where the caller gives it. Only an error asks: a
     microphone that is not there stops Timegrapher at once, never by the clock, so a take
     that ran out of time stays `timed_out`. With bph it is read at that beat rate and not on
-    Auto, and with timeout it is given up after so many seconds (1.1.0, both for a recording
-    read again: runs._read_again)."""
+    Auto, with timeout it is given up after so many seconds, and with behind what records on
+    another stand goes first (1.1.0, all three for a recording read again: runs._read_again)."""
     if position not in POSITIONS:
         raise TimegrapherError(f"position must be one of {', '.join(POSITIONS)}", "bad_request")
     if isinstance(seconds, bool) or not isinstance(seconds, int) \
@@ -301,7 +304,8 @@ def record(cmd: list, folder: Path, *, position: str, seconds: int, device: str 
     if lift is not None:
         args += ["--lift", lift_words(lift)]
     try:
-        return _run(cmd, args, timeout=seconds + 180 if timeout is None else timeout, watch=watch, quiet=quiet)
+        return _run(cmd, args, timeout=seconds + 180 if timeout is None else timeout, watch=watch, quiet=quiet,
+                    behind=behind)
     except TimegrapherError as exc:
         # 0.9.7: stopped with an error because its microphone is not there, it says so.
         if exc.code == "timegrapher_failed" and not audio_file and microphone_missing(cmd, device):
@@ -323,9 +327,11 @@ def clear(folder: Path) -> None:
 def excerpt(cmd: list, sound: str, out: Path, *, from_s: int, timeout: float) -> str:
     """Write a recording (a take's folder, or a file) from its second `from_s` on to the FLAC file
     `out`, its samples untouched, and return that file (1.1.0). Timegrapher 1.1.0 and later do it;
-    one before it has no such command and stops with an error. It opens no microphone."""
+    one before it has no such command and stops with an error. It opens no microphone, and what
+    records goes first."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    _run(cmd, ["excerpt", sound, "--out", str(out), "--from", str(from_s), "--json"], timeout=timeout, quiet=True)
+    _run(cmd, ["excerpt", sound, "--out", str(out), "--from", str(from_s), "--json"], timeout=timeout, quiet=True,
+         behind=True)
     return str(out)
 
 

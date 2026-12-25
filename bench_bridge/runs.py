@@ -159,7 +159,7 @@ FIRST_READ, RECORDING = "first_read", "recording"
 LISTENS_AT_MOST = 3                      # 1.1.0: how often a first read listens for one beat rate (settled)
 AGAIN_DIR = "read-again"                 # where its sound is read again, in FOLDER.bridge (_read_again),
 AGAIN_FROM_S = (10, 20)                  # from these seconds on,
-AGAIN_WITHIN_S = 180.0                   # and for how long at most, in all: seconds here, far more on a slow computer
+AGAIN_WITHIN_S = 300.0                   # and for how long at most, in all: seconds, and minutes on a slow and busy one
 SAME_S_PER_DAY = 30.0                    # two readings of the same beats differ by a few seconds a day at most
 SURE_S_PER_DAY = 1000.0                  # few watches are further out than this; a beat rate read wrong is
 SLOW_BPH = 18000                         # few beat slower, and a faster one can be read as one of these
@@ -895,7 +895,8 @@ def _surest(cmd: list, run: Run, document: dict) -> tuple:
     read's own where that measured the watch whole at a rate faster than SLOW_BPH, and otherwise what
     the same sound gives read again (_read_again). That takes a few seconds, and more on a busy
     computer with several stands at it, since what made one stand's sound hard to read was heard by all
-    of them. So it is done beside the loop, which goes on asking for work: NotYet until it is there."""
+    of them. So it is done beside the loop, which goes on asking for work, and behind whatever records
+    on the other stands (timegrapher.BEHIND): NotYet until it is there."""
     rate, doubt = _rate_and_doubt(document)
     if not doubt and rate > SLOW_BPH:
         return document, True
@@ -967,7 +968,7 @@ def _read_again(cmd: list, run: Run, document: dict) -> tuple:
                                                  from_s=from_s, timeout=max(1.0, until - time.monotonic()))
         return timegrapher.record(cmd, folder / (f"{name} at {bph} bph" if bph else name), position=run.position,
                                   seconds=FIRST_READ_S, audio_file=sounds[from_s], bph=bph, lift=run.lift,
-                                  quiet=True, timeout=max(1.0, until - time.monotonic()))
+                                  quiet=True, timeout=max(1.0, until - time.monotonic()), behind=True)
 
     def rate(one: dict) -> int:
         return _rate_and_doubt(one)[0] or 0

@@ -21,7 +21,8 @@ What these hold:
     neither rate;
   * where none is there, a watch measured whole settles it, and so does one rate from all three places
     that is not a slow one, as on a watch Timegrapher finds no amplitude on. No microphone is opened for
-    any of it, and the bridge goes on asking for work meanwhile;
+    any of it, what records on the other stands goes first, and the bridge goes on asking for work
+    meanwhile;
   * where its sound settles nothing, or a Timegrapher before 1.1.0 cannot cut a sound, it is followed by
     another first read, in a take of its own. What two of three agree on is the answer: a rate, which is
     held, or none, which ends the test. A slow rate that is not sure is none, however often it comes, and
@@ -34,7 +35,10 @@ What these hold:
   * the window and the log say why it listens again.
 """
 
+import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -386,12 +390,12 @@ class TestTheBestOfOneSound(unittest.TestCase):
             if not can_cut:
                 raise timegrapher.TimegrapherError("unrecognized subcommand", "timegrapher_failed")
             self.assertEqual(sound, "the take")
-            self.assertTrue(60 < timeout <= 180)
+            self.assertTrue(180 < timeout <= 300)
             return from_s
 
-        def record(_cmd, folder, *, position, seconds, audio_file, bph, lift, quiet, timeout):
-            self.assertEqual((position, seconds, lift, quiet), ("DU", 45, 38.0, True))
-            self.assertTrue(60 < timeout <= 180)
+        def record(_cmd, folder, *, position, seconds, audio_file, bph, lift, quiet, timeout, behind):
+            self.assertEqual((position, seconds, lift, quiet, behind), ("DU", 45, 38.0, True, True))
+            self.assertTrue(180 < timeout <= 300)
             reads.append((bph, audio_file))
             answer = answers.pop(0)
             if isinstance(answer, Exception):
@@ -404,6 +408,31 @@ class TestTheBestOfOneSound(unittest.TestCase):
                            folder=str(Path(tmp) / "run"), started_at="2026-12-25T08:00:00+00:00")
             best, sure = runs._read_again(["timegrapher"], run, {"take": "the take", "check": first})
             return best["check"], sure, reads
+
+
+class TestWhatRecordsGoesFirst(unittest.TestCase):
+    """One stand's sound is read again while the others record, and has time to spare; a recording has none."""
+
+    # A Timegrapher that says how Windows was told to treat it.
+    SAYS = ("import ctypes, json, sys; from pathlib import Path; k = ctypes.windll.kernel32; "
+            "k.GetPriorityClass.argtypes = [ctypes.c_void_p]; said = json.dumps({'class': k.GetPriorityClass(-1)}); "
+            "out = sys.argv[1:][sys.argv[1:].index('--out') + 1] if '--out' in sys.argv else ''; "
+            "_ = Path(out).write_text(said) if out else None; print(said)")
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows is told which goes first")
+    def test_a_sound_is_cut_and_read_behind_every_other_program(self):
+        cmd, usual = [sys.executable, "-c", self.SAYS], self.a_class([sys.executable, "-c", self.SAYS])
+        with tempfile.TemporaryDirectory() as tmp:
+            take = {"position": "DU", "seconds": 45, "audio_file": "sound.flac", "quiet": True}
+            self.assertEqual(timegrapher.record(cmd, Path(tmp) / "one", **take), {"class": usual})
+            self.assertEqual(timegrapher.record(cmd, Path(tmp) / "two", behind=True, **take), {"class": 0x4000})
+            cut = timegrapher.excerpt(cmd, "sound.flac", Path(tmp) / "cut.flac", from_s=10, timeout=60)
+            self.assertEqual(json.loads(Path(cut).read_text()), {"class": 0x4000})
+
+    @staticmethod
+    def a_class(cmd: list) -> int:
+        """How a program started from here with nothing said is treated."""
+        return json.loads(subprocess.run(cmd, stdout=subprocess.PIPE, check=True).stdout)["class"]
 
 
 class FirstReadCase(PowerReserveCase):
