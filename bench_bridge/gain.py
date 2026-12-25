@@ -98,7 +98,11 @@ WENT_WRONG = "setting it went wrong"
 
 class ControlError(Exception):
     """Windows would not show a microphone's controls, or change one. The message is for the
-    log and for `bench-bridge gain`."""
+    log and for `bench-bridge gain`; `unsure` says that the change may have been made (_change)."""
+
+    def __init__(self, what: str, unsure: bool = False):
+        super().__init__(what)
+        self.unsure = unsure
 
 
 @dataclass(frozen=True)
@@ -172,17 +176,33 @@ def controls(device: str) -> Controls:
     return _controls(_ask_windows("read", endpoint_of(device)))
 
 
-def _automatic_off(device: str) -> Controls:
-    now = _controls(_ask_windows("automatic-off", endpoint_of(device)))
+def _change(device: str, before: Controls, what: str, *args) -> Controls:
+    """Have Windows change a microphone that stands as `before`, and how it stands after it. A change
+    can be made and its answer lost (WINDOWS_ANSWERS_S over), so without one Windows is asked how the
+    microphone stands."""
+    try:
+        return _controls(_ask_windows(what, endpoint_of(device), *args))
+    except ControlError as exc:
+        try:
+            now = controls(device)
+        except ControlError:
+            raise ControlError(str(exc), unsure=True) from None
+        if now.automatic is before.automatic and _same(now.level, before.level):
+            raise                                            # it was not made
+        return now
+
+
+def _automatic_off(device: str, before: Controls) -> Controls:
+    now = _change(device, before, "automatic-off")
     if now.automatic is not False:
         raise ControlError("its automatic gain stayed on")
     return now
 
 
-def _set_level(device: str, level: float) -> Controls:
-    now = _controls(_ask_windows("level", endpoint_of(device), f"{level:.3f}"))
+def _set_level(device: str, before: Controls, level: float) -> Controls:
+    now = _change(device, before, "level", f"{level:.3f}")
     if now.level is None:
-        raise ControlError("its level could not be read back")
+        raise ControlError("its level could not be read back", unsure=True)
     return now
 
 
@@ -310,12 +330,14 @@ class Setting:
         self.takes = 0                                       # begun so far
         self.how = "" if endpoint_of(device) else LEFT_ALONE
         self.again = False
+        self.changed = False                                 # anything, since this take began, or it may have been
         self.trouble = ""                                    # what Windows said, or why the sound was not read
         self.began: Controls | None = None                   # as this take began
         self.now: Controls | None = None
         self.most: float | None = None                       # the highest its level is set to (found_at)
         self.found: float | None = None                      # its level before the bridge first moved it,
         self.left: float | None = None                       # and where the bridge last put it; None: not moved
+        self.was: float | None = None                        # its level before it was first moved in this take
         self.listens, self.peak, self.clips = 0, None, False         # in this take, and what the last one heard
         self.watch_heard: bool | None = None                 # by the take that stood, once it is over
         self._stands = ""                                    # how it would end if the first seconds were over now
@@ -328,6 +350,7 @@ class Setting:
         """A take starts now."""
         if self._thread is not None:
             self._thread.join()                              # it asked for this take, and is done
+        self._over.clear()
         self._ready()
         if not self.how:
             self._thread = threading.Thread(target=self._work, name="gain", daemon=True)
@@ -338,18 +361,24 @@ class Setting:
         self.takes += 1
         self.how = LEFT_ALONE if not endpoint_of(self.device) else \
             "" if self.takes <= AGAIN_AT_MOST else OFTEN_ENOUGH
-        self.again, self.trouble, self.began = False, "", None
+        self.again, self.changed, self.trouble, self.began, self.was = False, False, "", None, None
         self.listens, self.peak, self.clips = 0, None, False
         self._stands, self._from = "", AFTER_S
         if self.takes > 1:
             self._earlier = frozenset(path.name for path in self.folder.glob("*/"))
 
+    def stop(self) -> bool:
+        """The take is over: nothing is changed until another begins. Returns whether anything was
+        in this one, which is then to be started anew."""
+        self._over.set()
+        if self._thread is not None:
+            self._thread.join(2 * WINDOWS_ANSWERS_S + 5)     # a change Windows hangs on, and how it then stands
+        return self.changed
+
     def finish(self, watch_heard: bool) -> "Setting":
         """The take that stands is over, or was called off. Nothing is changed from here on, but
         for a level moved for a reading that heard no watch (_put_back)."""
-        self._over.set()
-        if self._thread is not None:
-            self._thread.join(2 * WINDOWS_ANSWERS_S)
+        self.stop()
         self.watch_heard, self.again = watch_heard, False
         if not self.how:
             self._ends()
@@ -362,18 +391,12 @@ class Setting:
         try:
             self.now = controls(self.device)
             if _same(self.now.level, self.left):
-                self.now, self.how = _set_level(self.device, self.found), PUT_BACK
+                self.now, self.how = _set_level(self.device, self.now, self.found), PUT_BACK
                 _keep(self.device, self.most, self.now.level)
         except ControlError as exc:
             self.how, self.trouble = REFUSED, str(exc)
         except Exception as exc:
             self._went_wrong(exc)
-
-    @property
-    def changed(self) -> bool:
-        """Whether anything was changed since this take began."""
-        return self.began is not None and (self.now.automatic is not self.began.automatic
-                                           or _moved(self.began, self.now) != 0)
 
     @property
     def settling(self) -> bool:
@@ -402,7 +425,7 @@ class Setting:
         try:
             more, self.trouble = self._look(), ""
         except ControlError as exc:
-            self.trouble = str(exc)
+            self.trouble, self.changed = str(exc), self.changed or exc.unsure
             more = self._ends(REFUSED if self.began else NO_ANSWER)
         except OSError as exc:                               # it cannot be read this instant: at the next look
             more, self.trouble = True, type(exc).__name__
@@ -430,10 +453,10 @@ class Setting:
                 self.most = self.found = self.left = None    # someone else has set it since: it is found there
             if self.now.automatic is not True and not self.now.settable:
                 return self._ends(NO_CONTROLS)
-        if sound.seconds > self.until:
+        if sound.seconds > self.until or self._over.is_set():
             return self._ends()
         if self.now.automatic is True:
-            self.now = _automatic_off(self.device)
+            self.now, self.changed = _automatic_off(self.device, self.now), True
             self._listen_after_now()
             return True if self.now.settable else self._ends(SET)
         if sound.seconds < self._from + PIECES * PIECE_S:
@@ -452,11 +475,17 @@ class Setting:
         to = min(self.most, max(self.now.lowest, level + change))
         if (to - level) * change <= 0 or abs(to - level) < LEAST_STEP_DB:
             return self._right(LOWEST if change < 0 else QUIET)
-        before, self.now, self._stands = self.now, _set_level(self.device, to), ""
-        self.found, self.left = level if self.found is None else self.found, self.now.level
-        _keep(self.device, self.most, self.now.level)
+        self.now, self._stands = _set_level(self.device, self.now, to), ""
+        if _same(self.now.level, level):
+            return self._ends(STUCK)
+        # Said here, and not by comparing where the level is with where it began: up for an empty stand,
+        # and down again for the watch then put on it, ends where it began in a take of two loudnesses.
+        self.changed, self.left = True, self.now.level
+        self.was = level if self.was is None else self.was
+        self.found = level if self.found is None else self.found
+        _keep(self.device, self.most, self.left)
         self._listen_after_now()
-        return True if _moved(before, self.now) else self._ends(STUCK)
+        return True
 
     def _right(self, how: str) -> bool:
         """As right as it can be made. Reached by a change, the take starts again at once; found
@@ -465,17 +494,21 @@ class Setting:
         return self._ends() if self.changed else True
 
     def _listen_after_now(self) -> None:
+        self._from = math.inf                                # not in this take, if its file cannot be read just now
         sound = _Sound.of(self.folder, self._earlier)
-        self._from = (sound.seconds if sound is not None else self._from) + AFTER_S
+        if sound is not None:
+            self._from = sound.seconds + AFTER_S
 
     # In words.
 
     def changes(self) -> str:
-        """What was changed since this take began: "automatic gain off, level down 12 dB to 11 dB"."""
+        """What the bridge changed in this take: "automatic gain off, level down 12 dB to 11 dB". ""
+        for nothing, and for what it cannot tell."""
         did = ["automatic gain off"] if self.changed and self.now.automatic is not self.began.automatic else []
-        by = _moved(self.began, self.now) if self.changed else 0
-        if by:
-            did.append(f"level {'down' if by < 0 else 'up'} {_db(abs(by))} to {_db(self.now.level)}")
+        if self.was is not None and self.now.level is not None:
+            by = round(self.now.level - self.was, 1)
+            did.append((f"level {'down' if by < 0 else 'up'} {_db(abs(by))} to " if by else "level back at ")
+                       + _db(self.now.level))
         return ", ".join(did)
 
     def words(self) -> str:
@@ -505,14 +538,6 @@ class Setting:
         if self.again:
             parts.append("the take starts again")
         return "; ".join(parts)
-
-
-def _moved(before: Controls, after: Controls) -> float:
-    """How far a level went, in dB."""
-    if None in (before.level, after.level):
-        return 0.0
-    by = round(after.level - before.level, 1)
-    return by if abs(by) >= 0.1 else 0.0
 
 
 def _same(one: float | None, other: float | None) -> bool:

@@ -18,8 +18,8 @@ What these hold:
     level moved in a take that heard no watch goes back to where it was found, unless someone
     else has set it since;
   * nothing here stops a take or is raised: a driver that hangs or refuses, a microphone that is
-    not there, sound that cannot be read, someone at the level meanwhile. The default input is
-    never touched;
+    not there, sound that cannot be read, someone at the level meanwhile. A change whose answer
+    was lost is not taken for none. The default input is never touched;
   * while it is being set, the live view and a test's summary do not say that the sound clips;
   * a Power Reserve Test's microphone is set during its first read, never while one records from
     it, or may; and what the test is told of that read's clipping is how it ended;
@@ -44,7 +44,7 @@ from unittest import mock
 
 import fake_winmic
 import support
-from bench_bridge import cli, config, gain, runs, timegrapher
+from bench_bridge import cli, config, gain, runs, timegrapher, winmic
 from test_power_reserve import PowerReserveCase
 
 A, B = "wasapi:{mic_a}", "wasapi:{mic_b}"
@@ -56,38 +56,54 @@ class GainCase(unittest.TestCase):
         self.bench.__enter__()
         self.addCleanup(self.bench.__exit__, None, None, None)
 
-    def take(self, seconds=80, heard=True, then=(), device=A, **microphone):
+    def take(self, seconds=80, heard=True, then=(), device=A, over=0.0, **microphone):
         """A reading driven by hand: a look after each quarter second of a take's sound, and a new
         take each time it is to start again. `then` is what changes about the microphone meanwhile,
-        as (second, changes), the seconds counted over all of them. self.levels are the changes of
-        its level, as (take, its own second, level), and self.changes what was said of each take
-        that started again."""
+        as (second, changes), the seconds counted over all of them; Windows takes `over` seconds
+        over each change it is asked for. self.levels are the changes of its level, as (take, its
+        own second, level), and self.touched the takes it changed anything in; of each take that
+        started again self.changes is what was said, self.notes what the log was told, and
+        self.lasted its seconds."""
         self.bench.microphones(mic_a=microphone)
         self.readings = getattr(self, "readings", 0) + 1
         folder = self.bench.root / f"reading {self.readings}"
         setting = gain.Setting(device, folder, seconds, "Stand 1's microphone")
-        self.levels, self.changes, clock, then = [], [], 0.0, list(then)
-        while True:
-            take = folder / f"take {setting.takes + 1}"
-            setting._ready()
-            take.mkdir(parents=True)
-            with open(take / gain.SOUND_FILE, "wb") as file:
-                file.write(fake_winmic.WAV_HEAD)
-                for n in range(1, 4 * seconds + 1):
-                    while then and then[0][0] <= clock:
-                        self.bench.microphones(mic_a=then.pop(0)[1])
-                    before = self.bench.microphone("mic_a")
-                    file.write(fake_winmic.sound(before, 0.25))
-                    file.flush()
-                    clock += 0.25
-                    more = not setting.how and setting.look()
-                    if self.level() != before["level_db"]:
-                        self.levels.append((setting.takes, n / 4, self.level()))
-                    if not more:
-                        break
-            if not setting.again:
-                return setting.finish(heard)
-            self.changes.append(setting.changes())
+        self.levels, self.touched, self.changes, self.notes, self.lasted, then = [], set(), [], [], [], list(then)
+        clock, second, ask = 0.0, 0.0, gain._ask_windows
+
+        def records():
+            nonlocal clock, second
+            while then and then[0][0] <= clock:
+                self.bench.microphones(mic_a=then.pop(0)[1])
+            file.write(fake_winmic.sound(self.bench.microphone("mic_a"), 0.25))
+            file.flush()
+            clock, second = clock + 0.25, second + 0.25
+
+        def asked(*args):
+            for _ in range(0 if args[0] == "read" else round(4 * over)):
+                records()
+            return ask(*args)
+
+        with mock.patch.object(gain, "_ask_windows", asked):
+            while not self.lasted or setting.again:
+                take, second, more = folder / f"take {setting.takes + 1}", 0.0, True
+                setting._ready()
+                take.mkdir(parents=True)
+                with open(take / gain.SOUND_FILE, "wb") as file:
+                    file.write(fake_winmic.WAV_HEAD)
+                    while more and second < seconds:
+                        records()
+                        before = self.bench.microphone("mic_a")
+                        more = not setting.how and setting.look()
+                        if self.level() != before["level_db"]:
+                            self.levels.append((setting.takes, second, self.level()))
+                        if self.bench.microphone("mic_a") != before:
+                            self.touched.add(setting.takes)
+                self.lasted.append(second)
+                if setting.again:
+                    self.changes.append(setting.changes())
+                    self.notes.append(setting.note())
+        return setting.finish(heard)
 
     def level(self, name="mic_a"):
         return self.bench.microphone(name)["level_db"]
@@ -157,6 +173,8 @@ class TestTheRule(GainCase):
         self.assertEqual(gain._levels(), {A: {"found_db": 14.0, "left_db": -6.0}, B: {"found_db": 10.0, "left_db": -2.0}})
         gain._keep(B, 10.0, 10.0)                                 # all of it given back
         self.assertEqual((list(gain._levels()), gain.found_at(A, -6.0), gain.found_at(B, -2.0)), ([A], 14.0, -2.0))
+        # A driver gives a level back a little off; what is further off was set by a person.
+        self.assertEqual((gain.found_at(A, -5.96), gain.found_at(A, -5.8)), (14.0, -5.8))
         # Held by another program for a moment, or damaged: found where it was left, and the others' stay.
         with mock.patch.object(Path, "read_text", side_effect=PermissionError(13, "busy")):
             self.assertEqual(gain.found_at(A, -6.0), -6.0)
@@ -203,6 +221,43 @@ class TestTheRule(GainCase):
         self.assertGreater(self.levels[0][1], 6)                  # the empty stand moved nothing
         self.assertEqual((done.how, -30 <= done.peak <= -6), (gain.SET, True))
 
+    def test_a_level_that_went_up_and_down_again_starts_the_take_again_too(self):
+        # Given back over a stand that is still empty, and taken again for the watch then put on it: the
+        # level ends where it began, but the watch was 12 dB louder for a while in that take.
+        self.take(level_db=14.0, watch_dbfs=-14.0, noise_dbfs=-75.0)
+        self.assertEqual(gain._levels(), {A: {"found_db": 14.0, "left_db": 2.0}})
+        done = self.take(seconds=45, watch_dbfs=None, then=[(3.0, {"watch_dbfs": -14.0})])
+        self.assertEqual((self.levels, self.changes), ([(1, 2.5, 14.0), (1, 5.0, 2.0)], ["level back at 2 dB"]))
+        self.assertEqual((done.how, done.takes, done.changed, done.changes()), (gain.SET, 2, False, ""))
+
+    def test_what_a_driver_shows_once_its_automatic_gain_is_off_is_not_said_as_the_bridges(self):
+        ask = gain._ask_windows
+        with mock.patch.object(gain, "_ask_windows", lambda *args: {
+                **(said := ask(*args)), "level_db": said["level_db"] + (0.0 if said["automatic"] else 4.0)}):
+            self.take(automatic=True, automatic_db=30.0, level_db=5.0, watch_dbfs=-20.0)
+            self.assertEqual((self.changes, self.levels), (["automatic gain off"], []))
+            # Nor is it counted where the bridge then moves the level: from the 9 it shows, and not from 5.
+            self.take(automatic=True, automatic_db=30.0, level_db=5.0, watch_dbfs=0.0)
+        self.assertEqual(self.changes[0], "automatic gain off, level down 11 dB to -2 dB")
+
+    def test_what_was_recorded_before_a_change_was_made_is_not_listened_to_after_it(self):
+        # Windows takes two seconds over it. Three clip at 23 dB; at 11 the watch is right.
+        done = self.take(level_db=23.0, watch_dbfs=-20.0, over=2.0)
+        self.assertEqual((self.levels, done.how, done.takes), ([(1, 4.5, 11.0)], gain.SET, 2))
+        self.assertEqual(self.lasted[0], 7.0)                     # half a second on, two more were listened to
+        # Its file cannot be read just then: nothing more is made of that take, and the next is heard.
+        ask, of, busy = gain._ask_windows, gain._Sound.of, []
+
+        def held(folder, but=()):
+            if busy and busy.pop():
+                raise PermissionError(13, "in use")
+            return of(folder, but)
+
+        with mock.patch.object(gain._Sound, "of", held), mock.patch.object(gain, "_ask_windows", lambda *args: (
+                args[0] == "level" and busy.append(1), ask(*args))[1]):
+            done = self.take(level_db=23.0, watch_dbfs=-20.0, over=2.0)
+        self.assertEqual((self.levels, done.how, done.takes, self.lasted[0]), ([(1, 4.5, 11.0)], gain.SET, 2, 20.25))
+
     def test_a_take_that_heard_no_watch_leaves_the_level_where_it_was_found(self):
         done = self.take(heard=False, level_db=2.0, watch_dbfs=None, noise_dbfs=5.0)         # a noise, not a watch
         self.assertEqual([level for _, _, level in self.levels], [-10.0, -12.0])
@@ -240,7 +295,10 @@ class TestTheRule(GainCase):
         def ask(*args):                                           # in this process, for its speed
             if chance.random() < 0.02:
                 raise gain.ControlError("Windows was busy")
-            return {**fake_winmic.answer(args), **({"level_db": None} if chance.random() < 0.01 else {})}
+            said = fake_winmic.answer(args)
+            if chance.random() < 0.04:                            # it was done, and the answer is lost
+                raise gain.ControlError("Windows did not answer within 10 seconds")
+            return {**said, **({"level_db": None} if chance.random() < 0.01 else {})}
 
         def meanwhile():
             return chance.uniform(0, 30), chance.choice((
@@ -261,6 +319,7 @@ class TestTheRule(GainCase):
                     self.assertLessEqual(max([self.level()] + [level for _, _, level in self.levels]),
                                          0.01 + max([level] + [change.get("level_db", -12) for _, change in then]))
                     self.assertLessEqual(done.takes, gain.AGAIN_AT_MOST + 1)
+                    self.assertNotIn(done.takes, self.touched)    # the take that is read is of one loudness
                     self.assertTrue(done.note() + done.words() + done.changes())
 
     def test_what_nobody_thought_of_is_logged_and_the_take_goes_on(self):
@@ -313,12 +372,49 @@ class TestTheRule(GainCase):
             done = self.take(hangs_s=0)
             self.assertEqual((done.how, done.words()), (gain.NO_ANSWER, ""))
 
+    def test_a_change_whose_answer_is_lost_is_not_taken_for_none(self):
+        ask, silent = gain._ask_windows, []
+
+        def unanswered(*args):                                    # what is asked for is done, and not said
+            said = ask(*args)
+            if silent and args[0] in silent[0]:
+                silent.pop(0)
+                raise gain.ControlError("Windows did not answer within 10 seconds")
+            return said
+
+        loud = {"automatic": True, "automatic_db": 9.0, "level_db": 20.0, "watch_dbfs": -4.0}
+        with mock.patch.object(gain, "_ask_windows", unanswered):
+            # Windows is asked how the microphone stands, and it goes on as if it had been told.
+            silent[:] = ["automatic-off", "level", "level"]
+            done = self.take(**loud)
+            self.assertEqual((done.how, done.takes, self.level(), self.changes, silent),
+                             (gain.SET, 2, -4.0, ["automatic gain off, level down 24 dB to -4 dB"], []))
+            self.assertEqual(gain._levels(), {A: {"found_db": 20.0, "left_db": -4.0}})
+            silent[:] = ["level", "level", "level"]               # and so where one is put back
+            done = self.take(heard=False, **{**loud, "automatic": False})
+            self.assertEqual((done.how, self.level(), silent), (gain.PUT_BACK, 20.0, []))
+            # Not that either: it may have been made, so the take does not stand, and the next one looks.
+            for what in ("automatic-off", "level"):
+                silent[:] = [what, "read"]
+                done = self.take(**{**loud, "automatic": what == "automatic-off"})
+                self.assertEqual((done.how, done.takes, self.level(), self.changes[0], silent),
+                                 (gain.SET, 3, -4.0, "", []), what)
+                self.assertEqual(self.notes[0].split("; ")[0], "Stand 1's microphone: Windows refused the change")
+                self.assertIn("; Windows did not answer within 10 seconds; the take starts again", self.notes[0])
+        # A level that cannot be read back is one it cannot tell either.
+        unread = [1]
+        with mock.patch.object(gain, "_ask_windows", lambda *args: {
+                **ask(*args), **({"level_db": None} if args[0] == "level" and unread and unread.pop() else {})}):
+            done = self.take(**{**loud, "automatic": False})
+        self.assertEqual((done.how, done.takes, self.level(), self.changes[0]), (gain.SET, 3, -4.0, ""))
+        self.assertIn("; its level could not be read back; the take starts again", self.notes[0])
+
     def test_a_microphone_with_nothing_to_set_is_not_listened_to(self):
         done = self.take(lowest_db=0.0, highest_db=0.0, automatic=False)
         self.assertEqual((done.how, done.listens), (gain.NO_CONTROLS, 0))
         done = self.take(automatic=True)                          # only the switch: turned off, and no more
-        self.assertEqual((done.how, done.takes, done.listens, self.changes),
-                         (gain.NO_CONTROLS, 2, 0, ["automatic gain off"]))
+        self.assertEqual((done.how, done.takes, done.listens, self.changes, self.lasted[0]),
+                         (gain.NO_CONTROLS, 2, 0, ["automatic gain off"], 0.25))
         # One whose level shows only once the switch is off is set as any other.
         self.bench.microphones(mic_a={"automatic": True, "lowest_db": -12.0, "highest_db": 23.0})
         ask = gain._ask_windows
@@ -347,6 +443,43 @@ class TestTheRule(GainCase):
             said.clear()
             self.take(level_db=0.0, watch_dbfs=30.0)              # as low as it goes, and too loud still
             self.assertIn((2, False), said)
+
+    def test_a_take_that_is_over_while_windows_still_makes_a_change_does_not_stand(self):
+        self.bench.microphones(mic_a={"level_db": 12.0, "watch_dbfs": 0.0})
+        ask, asked, go = gain._ask_windows, threading.Event(), threading.Event()
+
+        def slow(*args):
+            if args[0] == hangs_on and not asked.is_set():
+                asked.set()
+                go.wait(20)
+            return ask(*args)
+
+        folder, hangs_on = self.bench.root / "slow", "read"
+        with mock.patch.object(gain, "_ask_windows", slow), mock.patch.object(gain, "LOOK_S", 0.01):
+            (folder / "a take").mkdir(parents=True)
+            (folder / "a take" / gain.SOUND_FILE).write_bytes(
+                fake_winmic.WAV_HEAD + fake_winmic.sound(self.bench.microphone("mic_a"), 3.0))
+            setting = gain.Setting(A, folder, 20).begin()         # over as Windows shows how it stands: left so
+            self.assertTrue(asked.wait(20))
+            threading.Timer(0.2, go.set).start()
+            self.assertFalse(setting.stop())
+            self.assertEqual((self.level(), setting.finish(False).how), (12.0, gain.NO_SOUND))
+            hangs_on = "level"
+            asked.clear(), go.clear()
+            setting = gain.Setting(A, folder, 20).begin()
+            self.assertTrue(asked.wait(20))
+            threading.Timer(0.2, go.set).start()
+            self.assertTrue(setting.stop())                       # waits for it, and says that it was made
+            self.assertEqual((self.level(), setting.again, setting._thread.is_alive()), (0.0, False, False))
+            setting.begin()                                       # the take that follows is listened to again
+            (folder / "another").mkdir()
+            (folder / "another" / gain.SOUND_FILE).write_bytes(
+                fake_winmic.WAV_HEAD + fake_winmic.sound({**self.bench.microphone("mic_a"), "watch_dbfs": -12.0}, 3.0))
+            ends = time.monotonic() + 20
+            while not setting.listens and time.monotonic() < ends:
+                time.sleep(0.01)
+            self.assertEqual((setting.stop(), setting.takes, setting.how), (False, 2, gain.SET))
+            setting.finish(True)
 
     def test_a_take_called_off_while_it_is_set_is_not_started_again(self):
         self.bench.microphones(mic_a={"level_db": 12.0, "watch_dbfs": 0.0})
@@ -552,9 +685,31 @@ class TestReadFromBench(InATake, unittest.TestCase):
     def test_a_reading_by_hand_is_set_too_and_a_recording_never(self):
         code, text = self.bench.run("read", "3001", "1", "--file", "some.wav")
         self.assertEqual((code, self.level()), (0, 14.0), text)
+        self.server.queue.append(support.a_request())
+        code, text = self.bench.run("run", "--polls", "1", "--file", "some.wav")
+        self.assertEqual((code, self.level(), len(self.server.readings)), (0, 14.0, 2), text)
+        self.assertEqual(len(list((self.bench.data / "takes").glob("*/*/audio-001.*"))), 2)       # each had its sound
         code, text = self.bench.run("read", "3001", "1")
         self.assertEqual(code, 0, text)
         self.assertIn("\nStand 1's microphone was set: level down 20 dB to -6 dB. The 80 seconds start again.\n", text)
+
+    def test_a_change_windows_does_not_answer_for_is_said_so(self):
+        ask, silent = gain._ask_windows, ["automatic-off", "read"]
+
+        def unanswered(*args):
+            said = ask(*args)
+            if silent and args[0] == silent[0]:
+                silent.pop(0)
+                raise gain.ControlError("Windows did not answer within 10 seconds")
+            return said
+
+        self.bench.microphones(mic_a={"automatic": True, "level_db": -4.0})
+        with mock.patch.object(gain, "_ask_windows", unanswered):
+            text = self.ask()
+        self.assertIn("         Stand 1's microphone may have been changed, and Windows does not say. "
+                      "The 80 seconds start again.\n", text)
+        [reading] = self.server.readings.values()
+        self.assertNotIn("clipped_fraction", reading)
 
     def test_a_microphone_that_is_not_there_fails_as_it_did_before(self):
         settings = config.load_settings()
@@ -580,8 +735,17 @@ class TestAPowerReserveTest(InATake, PowerReserveCase):
         self.server.queue.append(support.a_run())
 
     def test_its_microphone_is_set_in_its_first_read_and_never_again(self):
-        code, text = self.run_until(lambda: bool(self.server.results))
+        again, before = runs.first_read_again, []
+
+        def then_again(settings, cmd, run):                       # what is left of the one before it
+            before.append((runs.running(run), list((run.bridge_dir / runs.FIRST_READ_DIR).glob("*")),
+                           (run.bridge_dir / runs.FIRST_LIVE_FILE).exists()))
+            return again(settings, cmd, run)
+
+        with mock.patch.object(runs, "first_read_again", then_again):
+            code, text = self.run_until(lambda: bool(self.server.results))
         self.assertIn(code, (0, 130), text)
+        self.assertEqual(before, [(False, [], False)])
         self.assertIn("Stand 1's microphone was set: automatic gain off, level down 12 dB to -4 dB. "
                       "The 45 seconds start again.", text)
         self.assertLess(text.index("microphone was set"), text.index("bph found in the first"))
@@ -593,6 +757,39 @@ class TestAPowerReserveTest(InATake, PowerReserveCase):
         self.assertFalse([one for one in said if "clipped_fraction" in one])
         self.assertEqual((self.level("mic_a"), self.level("mic_b")), (-4.0, 20.0))   # another stand's: not touched
         self.assertEqual(cli._being_set, {})
+
+    def test_one_played_from_a_recording_sets_nothing(self):
+        code, text = self.run_until(lambda: bool(self.server.results), 600, "--file", "some.wav")
+        self.assertIn(code, (0, 130), text)
+        self.assertEqual((len(self.first_reads()), self.level(), self.bench.microphone("mic_a")["automatic"]),
+                         (1, 8.0, True))
+        [run] = self.states().values()
+        self.assertEqual(len(list((run.bridge_dir / runs.FIRST_READ_DIR).glob("*/audio-001.*"))), 1)
+
+    def test_nothing_is_changed_once_its_recorder_runs(self):
+        # Windows hangs on the change until the first read is over. That one does not count: the next is
+        # listened to, and is right, and only then does the recorder start.
+        ask, happened, begin = gain._ask_windows, [], runs.begin_recording
+
+        def slow(*args):
+            if args[0] != "read":
+                runs._children[support.RUN_ID].wait(30)           # its first read's process
+                time.sleep(0.3)
+                happened.append(args[0])
+            return ask(*args)
+
+        def recorder(*args):
+            happened.append("the recorder starts")
+            return begin(*args)
+
+        self.bench.microphones(mic_a={"level_db": 0.0, "watch_dbfs": -12.0})         # only the switch is wrong
+        with mock.patch.object(gain, "_ask_windows", slow), mock.patch.object(runs, "begin_recording", recorder):
+            code, text = self.run_until(lambda: bool(self.server.results))
+        self.assertIn(code, (0, 130), text)
+        self.assertEqual(happened, ["automatic-off", "the recorder starts"], text)
+        self.assertEqual((len(self.first_reads()), len(self.records())), (2, 1))
+        self.assertIn("Stand 1's microphone was set: automatic gain off. The 45 seconds start again.", text)
+        self.assertNotIn("first_read_clipped_fraction", self.server.results[support.RUN_ID])
 
     def test_left_as_it_is_its_first_read_says_what_clipped(self):
         self.bench.run("gain", "off")
@@ -651,10 +848,20 @@ class TestAPowerReserveTest(InATake, PowerReserveCase):
         with mock.patch.object(Path, "read_text", read_text), mock.patch.object(cli.time, "sleep"):
             for holds, a, b in ((10 ** 6, True, True), (2, True, False)):            # for good; and for an instant
                 self.assertEqual((left_alone(A), held.clear(), left_alone(B), held.clear())[::2], (a, b), holds)
-        whole = state.read_bytes()
+        whole, live = state.read_bytes(), run.bridge_dir / runs.LIVE_FILE
         state.write_bytes(whole[:40])
+        live.write_bytes(b"{}")
+        waits = "A Power Reserve Test on this computer cannot be read now, and it may be recording."
         with mock.patch.object(cli.time, "sleep"):
             self.assertTrue(left_alone(B))
+            self.assertIn(waits, self.bench.run("gain")[1])
+            # Damaged for good, it does not stand in the way for good: a recorder writes there every second.
+            for path, written, still in ((state, 660, False), (live, 540, False), (live, 660, True),
+                                         (live, -3600, True)):    # by a clock that was set back since
+                os.utime(path, (time.time() - written,) * 2)
+                self.assertEqual(left_alone(B), not still, (path.name, written))
+            self.assertNotIn(waits, self.bench.run("gain")[1])
+            self.assertIsNone(runs.load_all_known(settings))      # what the server is told of waits for all of them
         state.write_bytes(whole)
         # So may one on the default input, which can be any microphone, or on a stand that is no longer known.
         settings.stations = [{**station, "device": ""} if station["key"] == "stand-1" else station
@@ -794,6 +1001,20 @@ class TestTheProgramThatAsksWindows(unittest.TestCase):
             self.assertEqual((code, list(answer)), (1, ["error"]))
             self.assertRegex(answer["error"], r"\A(Windows answered 0x[0-9a-f]{8}|a microphone's controls are "
                                               r"only set on Windows)\Z")
+
+    def test_what_closing_windows_side_leaves_behind_is_not_taken_for_an_error(self):
+        # CoUninitialize answers nothing. Through OleDLL what is left where an answer would be is read as
+        # one, and can be raised: after a change was made, and before that was said.
+        class Ole:
+            def __init__(self, name, **_):
+                self.CoUninitialize = mock.Mock(restype="an answer", side_effect=lambda: closed.append(
+                    (name, self.CoUninitialize.restype)))
+
+        closed = []
+        with mock.patch.object(winmic.ctypes, "WinDLL", Ole, create=True), mock.patch.object(
+                winmic.ctypes, "OleDLL", side_effect=AssertionError("read as an answer"), create=True):
+            winmic._let_go()
+        self.assertEqual(closed, [("ole32", None)])
 
     def test_it_does_three_things_and_turning_the_automatic_gain_on_is_not_one(self):
         for args in ((), ("read",), ("automatic-on", self.NOBODY), ("mute", self.NOBODY), ("level", self.NOBODY),

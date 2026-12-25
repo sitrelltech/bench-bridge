@@ -64,7 +64,9 @@ a level and an automatic gain. `devices` lists them too, and a take on one write
 it comes to `audio-001.wav` in the take's folder, as Timegrapher does while it records: at the
 level the microphone is set to at that moment, its first 20 seconds in one (FAKE_TG_PACE times
 the clock, default 20), so that a test can set it meanwhile, and the rest at once. What clipped
-in it is then what its sound says, and its reading leaves those 20 seconds out.
+in it is then what its sound says, and its reading leaves those 20 seconds out. Where there are
+any, a take that plays a recording (`--file`) writes that file too, as Timegrapher does: far too
+loud, and no microphone's, so a test can hold that none is set by it.
 
 FAKE_TG_VERSION (default 1.0.1) is the version it says it is. From 1.1.0 its
 `record --help` lists `--stop-file FILE`, and a Power Reserve run given one ends
@@ -432,9 +434,13 @@ def _on_microphone(args) -> str:
     return endpoint if endpoint in fake_winmic.microphones() else ""
 
 
+A_RECORDING = {"level_db": 0.0, "automatic": None, "watch_dbfs": 12.0, "noise_dbfs": -75.0}
+
+
 def _record_sound(take: Path, endpoint: str, seconds: int, heard) -> tuple:
-    """The sound of a take on a made-up microphone, written as it comes. `heard` is told, at each
-    whole second, how much is recorded and the share of the last 10 seconds that clipped.
+    """The sound of a take on a made-up microphone, or with none a recording's, written as it comes.
+    `heard` is told, at each whole second, how much is recorded and the share of the last 10
+    seconds that clipped.
     Returns the share of the whole take that did, and of what its reading is of."""
     take.mkdir(parents=True, exist_ok=True)
     pace, began, clipped = float(os.environ.get("FAKE_TG_PACE", "20")), time.monotonic(), []
@@ -443,7 +449,7 @@ def _record_sound(take: Path, endpoint: str, seconds: int, heard) -> tuple:
         file.write(fake_winmic.WAV_HEAD)
         for n in range(1, 4 * seconds + 1):
             if n <= 80:
-                microphone = fake_winmic.microphones()[endpoint]
+                microphone = fake_winmic.microphones()[endpoint] if endpoint else A_RECORDING
             file.write(fake_winmic.sound(microphone, 0.25))
             file.flush()
             clipped.append(1.0 if fake_winmic.peak(microphone) >= 0 else 0.0)
@@ -576,6 +582,8 @@ def main(argv) -> int:
                                                           held, share))
 
             whole, read = _record_sound(take, endpoint, seconds, heard_so_far)
+        elif _option(args, "--file") and fake_winmic.microphones():
+            _record_sound(take, "", seconds, lambda *_: None)
         if scenario in ("slow", "gaps"):
             started = time.monotonic()
             length = float(os.environ.get("FAKE_TG_SLOW_S", "3"))

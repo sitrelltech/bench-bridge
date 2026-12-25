@@ -95,7 +95,9 @@ def _let_go() -> None:
     while _Object.held:
         thing = _Object.held.pop()
         thing.function(2, ctypes.c_ulong)(thing.pointer)          # IUnknown::Release
-    ctypes.OleDLL("ole32").CoUninitialize()
+    done = ctypes.WinDLL("ole32").CoUninitialize        # it answers nothing: OleDLL would take what is
+    done.restype = None                                 # left in its place for an error, and raise it
+    done()
 
 
 def _microphone(endpoint: str) -> _Object:

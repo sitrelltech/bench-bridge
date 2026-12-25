@@ -487,7 +487,10 @@ def load_all(settings: config.Settings) -> list:
     return out
 
 
-def load_all_known(settings: config.Settings) -> list | None:
+STILL_S = 600.0         # a recorder writes its live file about once a second
+
+
+def load_all_known(settings: config.Settings, *, but_still: bool = False) -> list | None:
     """Every run this computer has a state file for, as load_all, or None when one of
     those files cannot be read at this instant or is damaged (0.8.6). Asked which tests
     this computer has (cli._reconcile), the answer is never made from part of them: a run
@@ -498,7 +501,11 @@ def load_all_known(settings: config.Settings) -> list | None:
     folders, is None too (0.8.7): Path.glob drops a folder it cannot list without a word.
     A runs folder that is not there is None when this install has kept runs in it (a
     drive unplugged, a share offline, a letter not mapped yet: config.runs_folder_made),
-    and an empty list only when it never has."""
+    and an empty list only when it never has.
+
+    Asked which of them may be recording (1.0.0, `but_still`), a file that cannot be read is
+    passed over once nothing in its run's folder was written for STILL_S. A damaged one stays
+    where it is for good: a computer that lost its power as a test's state was written."""
     root = config.runs_dir(settings)
     try:
         entries = sorted(e.name for e in _scan(root) if e.name.endswith(".bridge") and e.is_dir())
@@ -518,8 +525,19 @@ def load_all_known(settings: config.Settings) -> list | None:
                 return None                 # its folder went while it was listed
             continue                        # a run's folder with no state file: no run
         except (OSError, ValueError, TypeError):
+            if but_still and _still(root / name):
+                continue
             return None
     return out
+
+
+def _still(folder: Path) -> bool:
+    """Whether nothing in a run's folder was written for STILL_S. What goes as it is looked at is
+    being written."""
+    try:
+        return all(abs(time.time() - os.stat(entry.path).st_mtime) > STILL_S for entry in _scan(folder))
+    except OSError:
+        return False
 
 
 def _scan(root: Path) -> list:

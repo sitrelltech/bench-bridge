@@ -285,7 +285,7 @@ def _measure(settings: config.Settings, cmd: list, folder: Path, *, position: st
             except timegrapher.Stopped:
                 if called_off:
                     raise
-            if not setting.again:
+            if not setting.stop():
                 break
             _say_set(setting, indent)
             timegrapher.clear(folder)
@@ -313,10 +313,10 @@ def _recorded_from(settings: config.Settings, device: str, but: str) -> bool:
     a level that moves in a recording moves that test's figures. A test on the default input can
     be on any microphone, as can one whose station is not in the settings any more. Where one of
     this computer's tests cannot be told (its state file is held by another program, or damaged),
-    it can be on this one: that is asked again for a second, since the state of a test that is
-    starting was written a moment ago."""
+    it can be on this one while anything writes in its folder: that is asked again for a second,
+    since the state of a test that is starting was written a moment ago."""
     for _ in range(5):
-        known = runs.load_all_known(settings)
+        known = runs.load_all_known(settings, but_still=True)
         if known is not None:
             break
         time.sleep(0.2)
@@ -331,8 +331,9 @@ def _recorded_from(settings: config.Settings, device: str, but: str) -> bool:
 def _say_set(setting: gain.Setting, before: str = "") -> None:
     """A take's microphone was changed, so the take starts again: at the bench and in the log."""
     log.info("%s", setting.note())
-    say(f"{before}{setting.microphone} was set: {setting.changes()}. The {setting.seconds:g} seconds "
-        "start again.")
+    did = setting.changes()
+    say(f"{before}{setting.microphone} " + (f"was set: {did}" if did else "may have been changed, and Windows "
+        "does not say") + f". The {setting.seconds:g} seconds start again.")
 
 
 def _say_setting(setting: gain.Setting, before: str = "") -> None:
@@ -1147,13 +1148,16 @@ def _first_read_again(client: backoffice.Client, settings: config.Settings, cmd,
 def _begin_recording(client: backoffice.Client, settings: config.Settings, cmd, run) -> bool:
     """A run whose first read has ended (0.9.0): start its recorder at the rate the read
     found, or, when the read found none, tell the server the test failed. Returns
-    whether a recorder now runs. A failure decided once and not told yet is only told
+    whether a recorder now runs (or, since 1.0.0, the first read again, where its microphone
+    was changed until its end). A failure decided once and not told yet is only told
     again on later rounds (_unsent_fails, kept across a restart): never decided twice,
     so a recorder ended because its state could not be written is never started again."""
     reason = _unsent_fails.get(run.id)
     if reason is None:
         if cmd is None:
             return False                 # nothing to start it with (never in `run`)
+        if run.id in _being_set and _being_set[run.id].stop():       # 1.0.0: before the recorder starts
+            return _first_read_again(client, settings, cmd, run)
         try:
             rate = runs.begin_recording(settings, cmd, run)
         except runs.NotYet:
@@ -2192,6 +2196,9 @@ def cmd_gain(args) -> int:
             except gain.ControlError as exc:
                 how = f"Windows would not show its controls ({exc})"
         say(f"  {station['name']} ({_mic_name(found, device)}): {how}")
+    if settings.adjust_gain and runs.load_all_known(settings, but_still=True) is None:
+        say("A Power Reserve Test on this computer cannot be read now, and it may be recording. Until it "
+            "can be read, no microphone is set.")
     return EXIT_OK
 
 

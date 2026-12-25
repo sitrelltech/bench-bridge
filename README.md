@@ -384,8 +384,10 @@ microphone is opened once. After three times the next take stands, whatever it s
   stand's microphone; `run` says so when it starts. Give the stand its own microphone
   (`bench-bridge stations set`) and it is set like the others.
 - No microphone is touched while a Power Reserve Test records from it, or may: a test on a stand
-  that is on "the default input" can be on any of them, so while it records none is set. Nor is
-  one while a recording is read in its place (`--file`), or by `clock`, `selftest` and `stations`.
+  that is on "the default input" can be on any of them, so while it records none is set. The same
+  goes for a test this computer has and cannot read, until nothing was written in its folder for
+  ten minutes (`bench-bridge gain` says so). Nor is one touched while a recording is read in its
+  place (`--file`), or by `clock`, `selftest` and `stations`.
 - A bridge that is closed while it sets a test's microphone does not start that first read again
   when it is back. It is read with the change in it, which can end the test as `no_rate`: start
   the test again.
