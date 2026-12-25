@@ -345,6 +345,8 @@ class TestItsSoundIsReadAgain(FirstReadCase):
         for said in ("its first read gave 12,000 bph with no rate in seconds a day; its sound is read again",
                      "the first read found 28800 bph; recording at that rate"):
             self.assertIn(f"run {support.RUN_ID}: {said}", self.bench.log_text())
+        kept = self.awake_calls[self.awake_calls.index(True):]    # and the computer never let go in between
+        self.assertNotIn(False, kept[:len(kept) - kept[::-1].index(True)], kept)
 
     def test_a_noise_that_went_on_is_left_out_too(self):
         self.bench.reads(NO_WATCH, again=[doubtful(14400), WHOLE])

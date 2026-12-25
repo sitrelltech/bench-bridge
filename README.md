@@ -252,7 +252,7 @@ hours pass.
   ends so too: start it again with the bench quiet. The window says each time why it listens again.
 - **What it cannot tell** is whose watch it heard: one on the next stand that is as loud at this
   microphone as its own can be the one that is named. And a watch with one side so quiet that
-  Timegrapher hears only the other is tested at half its beat rate, with half its amplitude.
+  Timegrapher hears only the other is tested at half its beat rate, with about half its amplitude.
 - **A station** is one stand and its microphone. `setup` names the stand on the bench's
   microphone ("Stand 1" by default) and the position it holds the watch in. The bridge reports
   its stations to the server when it starts; which microphone a station is never leaves this
