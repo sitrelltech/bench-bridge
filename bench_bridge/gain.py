@@ -29,7 +29,7 @@ of a take under 40 (Setting).
 
 A take whose microphone needed nothing takes no longer than it ever did, and opens the
 microphone no more often than it did. That matters: on one computer Windows' own sound engine
-crashed at one opening in twenty, whoever opened it, and that ends every recording on the
+crashed at one opening in fifteen, whoever opened it, and that ends every recording on the
 computer, those of the tests on the other stands with it.
 
 A knock on the bench decides nothing: two seconds count as five pieces, by the middle one of

@@ -18,11 +18,12 @@ What these hold:
 import json
 import os
 import sys
+import time
 import unittest
 from unittest import mock
 
 import support
-from bench_bridge import cli, config, engine, gain, microphones, winmic
+from bench_bridge import backoffice, cli, config, engine, gain, microphones, runs, winmic
 from test_gain import InATake
 from test_power_reserve import PowerReserveCase
 
@@ -170,6 +171,30 @@ class TestWhileATestRecords(MicrophonesCase):
         self.rounds(lambda: None)
         self.assertEqual(self.asked, [[B], [B]])
 
+    def test_nor_between_its_first_read_and_its_recorder(self):
+        self.server.queue.append(support.a_run(lift_deg=53.0))
+        listens, seen = runs.running, []
+
+        def running(run):
+            seen.append((run.first_reading, listens(run)))
+            return listens(run)
+
+        with mock.patch.object(microphones, "LOOK_S", 0.0), mock.patch.object(runs, "running", running), \
+                mock.patch.object(cli, "_begin_recording", lambda *_: False):    # its first read has ended, and no more
+            self.run_until(lambda: seen[-1:] == [(True, False)] and len(self.server.claims) > 3)
+            self.asked.clear()
+            self.rounds(lambda: None)
+        self.assertEqual(self.asked, [[B], [B]])
+
+    def test_one_windows_has_no_id_for_is_known_only_as_long_as_the_test_records(self):
+        self.stands("asio:something else", B)
+        os.environ["FAKE_TG_PR_S"] = "1"
+        self.server.queue.append(support.a_run(lift_deg=53.0))
+        with mock.patch.object(microphones, "LOOK_S", 0.0):
+            self.run_until(lambda: self.server.results and self.told()[-1][0]["state"] != "ready")
+        states = [one[0]["state"] for one in self.told()]
+        self.assertEqual([state for n, state in enumerate(states) if states[n - 1:n] != [state]], ["ready", "unknown"])
+
     def test_one_a_bridge_before_this_one_set_is_there_and_no_more_is_known(self):
         self.server.queue.append(support.a_run(lift_deg=53.0))
         self.run_until(lambda: bool(self.records()))
@@ -232,11 +257,31 @@ class TestTrouble(MicrophonesCase):
         [said] = self.warnings()
         self.assertIn("Windows could not be asked how the microphones stand", said)
 
+    def test_what_windows_said_before_does_not_stand_once_it_says_no_more(self):
+        def says_no_more():
+            os.environ["BENCH_BRIDGE_WINMIC_CMD"] = json.dumps([sys.executable, "-c", "print('nothing of use')"])
+
+        self.rounds(says_no_more)
+        self.assertEqual([one[0] for one in self.told()], [row(), row(state="unknown", level_db=None, automatic_gain=None)])
+
     def test_one_that_answers_late_is_asked_again_only_after_ten_minutes(self):
         self.assertEqual((microphones.SLOW_S, microphones.LATER_S), (3.0, 600.0))
         with mock.patch.object(microphones, "SLOW_S", -1.0):
             self.rounds(lambda: None, lambda: None)
         self.assertEqual((len(self.asked), len(self.told())), (1, 1))
+
+    def test_a_server_that_answers_late_changes_nothing(self):
+        clock, late = time.monotonic, [0.0]
+        tell = backoffice.Client.microphones
+
+        def takes_its_time(client, *args, **kwargs):
+            late[0] += 60.0
+            return tell(client, *args, **kwargs)
+
+        with mock.patch.object(backoffice.Client, "microphones", takes_its_time), \
+                mock.patch.object(microphones.time, "monotonic", lambda: clock() + late[0]):
+            self.rounds(lambda: self.bench.microphones(mic_a={"state": "missing"}), lambda: None)
+        self.assertEqual((len(self.asked), len(self.told())), (3, 2))
 
     def test_a_server_that_refuses_them_is_asked_again_only_after_ten_minutes(self):
         self.server.status_for_microphones = [422]

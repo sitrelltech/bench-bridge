@@ -435,7 +435,8 @@ for a moment, or Windows' own sound engine crashed. That engine (`audiodg.exe`) 
 microphone on the computer, so when it crashes every recording ends at once, those of the tests on
 the other stands too, and Windows starts it again by itself a moment later. On some computers it
 happens now and then as a program opens a microphone, whichever program that is. It has been seen
-where the sound maker's own add-on for microphones runs inside the engine, and crashed there.
+where the sound maker's own add-on for microphones runs inside the engine; one of those crashes
+was in the add-on itself.
 
 Since 1.1.0 the bridge starts again what broke off:
 
