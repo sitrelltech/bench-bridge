@@ -1303,6 +1303,20 @@ def _end_run(run, state: str, words: str) -> None:
     say(f"{_stamp()} {run.label or 'A Power Reserve Test'}: {words}")
 
 
+def _over_in_the_shop(run, answer: dict) -> bool:
+    """Whether the server's answer to a run's summary says the test is over there, abandoned or
+    failed; it is then ended here as well."""
+    status = answer.get("status")
+    if status in ("running", "checking"):
+        return False
+    if run.id in _checked_failed:
+        log.warning("run %s: its recorder is ended by a failure that began with this "
+                    "computer's own check (no state file for it then)", run.id)
+    _end_run(run, "abandoned" if status == "abandoned" else "failed",
+             "ended from the shop's server. The sound stays on this computer.")
+    return True
+
+
 _summary_sent = {}      # run id -> when its last summary was due, by this process
 _refused_said = {}      # run id -> the status the log last said a summary was refused with
 _unsent_fails = {}      # run id -> a failure the server has not been told of yet (0.8.5)
@@ -1367,7 +1381,8 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
     run's recorder is started at the rate it found (`cmd` is Timegrapher's command
     line), or the test is failed as no_rate (_begin_recording). Since 1.1.0 a first read or a
     recorder that stopped with an error in the test's first minutes is started again (_starts_again),
-    and a first read that settled no beat rate is listened to again (runs.settled).
+    and a first read that settled no beat rate is listened to again (runs.settled). One whose sound is
+    being read again is watched as one that listens (runs.reading_again).
 
     Since 0.9.4 `run` watches the tests on this computer whatever became of its stations
     report (_rounds). With start_recorders off (two stations on one microphone now), no
@@ -1394,10 +1409,19 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
         if runs.retry_ending(run):
             continue                            # its ending is known; only keeping it is left (0.8.5)
         setting = _being_set.get(run.id) if run.first_reading else None
-        if setting is not None and setting.again and cmd is not None and start_recorders:
+        sets_again = setting is not None and setting.again and cmd is not None and start_recorders
+        listens = runs.running(run) or runs.reading_again(run)
+        if force and run.first_reading and (sets_again or not listens) and run.id not in _unsent_fails:
+            # What has just been handed over can be for this test's own stand, where staff abandoned
+            # this one: so it is asked about before its microphone is opened again (1.1.0).
+            with contextlib.suppress(backoffice.Unreachable, backoffice.ServerError):
+                if _over_in_the_shop(run, client.run_summary(run.id, runs.summary(run, settling=sets_again),
+                                                             stoppable=runs.stoppable(run, cmd))):
+                    continue
+        if sets_again:
             recording = _first_read_again(client, settings, cmd, run) or recording
             continue
-        if runs.running(run):
+        if listens:
             recording = True
             # The pace is the state file's, and this process's own memory of it: a state
             # that could not be kept must not turn every round into a summary. Since 0.8.4
@@ -1433,14 +1457,8 @@ def _supervise(client: backoffice.Client, settings: config.Settings, *, every: f
             run.sent_summary_at = _summary_sent[run.id] = (
                 time.time() + every if force else _next_due(due, time.time(), every))
             runs.keep(run)           # not kept: kept on a later round, the pace held from memory
-            status = answer.get("status")
-            if status not in ("running", "checking"):
-                why = "abandoned" if status == "abandoned" else "failed"
-                if run.id in _checked_failed:
-                    log.warning("run %s: its recorder is ended by a failure that began with this "
-                                "computer's own check (no state file for it then)", run.id)
-                _end_run(run, why, "ended from the shop's server. The sound stays on this computer.")
-                recording = any(runs.running(r) for r in runs.active(settings))
+            if _over_in_the_shop(run, answer):
+                recording = any(runs.running(r) or runs.reading_again(r) for r in runs.active(settings))
             elif answer.get("stop") is True and run.stop_file and not run.stop_asked_at:
                 # 0.9.8: not before the recorder records (runs.recording_begun). Timegrapher
                 # refuses a stop file that is already there when it starts, so one made in the

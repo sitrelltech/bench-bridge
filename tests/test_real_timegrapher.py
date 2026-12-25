@@ -16,6 +16,7 @@ program is Open Timegrapher; its command line is still `timegrapher`.
 
 import array
 import json
+import math
 import os
 import random
 import sys
@@ -81,16 +82,40 @@ def _copy(source: Path, out: Path, times: float, *, until_s: float | None = None
     _write(out, (times * s if n < loud else s for n, s in enumerate(samples)), rate)
 
 
-def _one_sided(source: Path, out: Path, times: float) -> None:
-    """A copy of a synthetic recording (28,800 bph, 5 seconds a day fast) with every second beat so
+def _one_sided(source: Path, out: Path, bph: int, times: float) -> None:
+    """A copy of a synthetic recording (at this rate, 5 seconds a day fast) with every second beat so
     many times as loud, all of it in one steady hiss: a watch with one side far quieter (1.1.0)."""
     samples, rate = _read(source)
-    beat, peak = rate * 0.125 / (1 + 5 / 86400), max(map(abs, samples[:rate]))
+    beat, peak = rate * 3600 / bph / (1 + 5 / 86400), max(map(abs, samples[:rate]))
     first = next(n for n, s in enumerate(samples) if abs(s) > 0.3 * peak)
     noise = random.Random(3)
     hiss = [noise.gauss(0.0, 100.0) for _ in range(3 * rate)]
     _write(out, (s * 10000 / peak * (times if (n - first + beat / 4) // beat % 2 else 1.0) + hiss[n % len(hiss)]
                  for n, s in enumerate(samples)), rate)
+
+
+def _knocks(source: Path, out: Path, *at_s: float) -> None:
+    """A quieter copy of a synthetic recording, with a tenth of a second 100 times louder from each of these
+    seconds on: what a stand beside it sounds like while it is loaded (1.1.0)."""
+    samples, rate = _read(source)
+    samples = [0.3 * s for s in samples]
+    for at in at_s:
+        for n in range(int(at * rate), int((at + 0.1) * rate)):
+            samples[n] *= 100
+    _write(out, samples, rate)
+
+
+def _plain_ticks(out: Path, bph: int, rate: int = 48000) -> None:
+    """45 seconds of a watch at this rate, 5 seconds a day fast, whose beats are one plain tick each, so
+    Timegrapher finds no amplitude on it (1.1.0)."""
+    noise, beat, long = random.Random(3), rate * 3600 / bph / (1 + 5 / 86400), rate // 250
+    hiss = [noise.gauss(0.0, 60.0) for _ in range(3 * rate)]
+    tick = [12000 * math.exp(-5 * n / long) * math.sin(math.tau * 5000 * n / rate) for n in range(long)]
+    samples = [hiss[n % len(hiss)] for n in range(45 * rate)]
+    for at in range(int(45 * rate / beat) - 1):
+        for n, sample in enumerate(tick, int(at * beat)):
+            samples[n] += sample
+    _write(out, samples, rate)
 
 
 @unittest.skipUnless(EXE and Path(EXE).is_file(), "Timegrapher is not installed on this computer")
@@ -419,6 +444,78 @@ def _through_the_first_read(test, settings, cmd, run, summaries=None) -> int:
 
 
 @unittest.skipUnless(EXE and Path(EXE).is_file(), "Timegrapher is not installed on this computer")
+class TestTheBeatRateOfARealSound(unittest.TestCase):
+    """1.1.0: what the sound of a first read settles (runs._surest), read by the real program from sounds
+    made here. One before 1.1.0 cannot cut a sound, so there the first read is all there is."""
+
+    def setUp(self):
+        os.environ.pop("BENCH_BRIDGE_TIMEGRAPHER_CMD", None)
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.root, self.cmd = Path(folder.name), timegrapher.command(EXE)
+        self.cuts = _version(self.cmd) >= (1, 1, 0)
+
+    def synthetic(self, bph: int, *more: str) -> Path:
+        out = self.root / "synthetic.wav"
+        timegrapher._run(self.cmd, ["synth", str(out), "--duration", "45", "--bph", str(bph), *more],
+                         timeout=120, want_json=False)
+        return out
+
+    def settles(self, sound: Path) -> tuple:
+        """The rate its first read names and what that lacks, and the same of what settles in the end and
+        whether it is sure."""
+        folder = tempfile.mkdtemp(dir=self.root)
+        run = runs.Run(id=folder, reading_key="run-" + "e" * 32, station="stand-1", position="DU",
+                       folder=str(Path(folder) / "run"), started_at="2026-12-25T08:00:00+00:00", lift=52.0)
+        run.bridge_dir.mkdir(parents=True)
+        first = timegrapher.record(self.cmd, run.bridge_dir / runs.FIRST_READ_DIR, position="DU", seconds=45,
+                                   audio_file=str(sound), lift=52.0)
+        self.addCleanup(runs._again.pop, run.id, None)
+        ends = time.monotonic() + 120
+        while True:
+            try:
+                best, sure = runs._surest(self.cmd, run, first)
+                break
+            except runs.NotYet:
+                self.assertLess(time.monotonic(), ends, "its sound was not read again")
+                time.sleep(0.05)
+        self.assertFalse((run.bridge_dir / runs.AGAIN_DIR).exists())
+        return runs._rate_and_doubt(first), runs._rate_and_doubt(best), sure
+
+    def test_a_watch_with_one_side_a_quarter_as_loud(self):
+        _one_sided(self.synthetic(28800, "--snr", "80"), self.root / "sided.wav", 28800, 0.25)
+        named = 14400, "gave 14,400 bph with no amplitude"
+        self.assertEqual(self.settles(self.root / "sided.wav"),
+                         (named, (28800, ""), True) if self.cuts else (named, named, False))
+
+    def test_a_watch_measured_whole_at_half_its_rate(self):
+        # With one side half as loud, and an amplitude of 134 degrees at that. 1.0.1 finds none.
+        _one_sided(self.synthetic(36000), self.root / "sided.wav", 36000, 0.5)
+        named = 18000, "gave 18,000 bph with no amplitude"
+        self.assertEqual(self.settles(self.root / "sided.wav"),
+                         ((18000, ""), (36000, ""), True) if self.cuts else (named, named, False))
+
+    def test_a_watch_that_is_that_slow(self):
+        self.assertEqual(self.settles(self.synthetic(18000)), ((18000, ""), (18000, ""), True))
+
+    def test_watches_with_no_amplitude(self):
+        for bph, sure in ((25200, self.cuts), (14400, False)):        # a slow one is listened to again
+            with self.subTest(bph=bph):
+                _plain_ticks(self.root / "plain.wav", bph)
+                named = bph, f"gave {bph:,} bph with no amplitude"
+                self.assertEqual(self.settles(self.root / "plain.wav"), (named, named, sure))
+
+    def test_a_noise_in_each_of_the_three_places(self):
+        # 1.2.0 then names 14,400 bph for this watch from all three of them, at its own seconds a day. 1.1.0
+        # hears no watch, and listens again.
+        _knocks(self.synthetic(21600), self.root / "knocks.wav", 1, 11, 21)
+        named, held, sure = self.settles(self.root / "knocks.wav")
+        self.assertTrue(held[0] == 21600 or not sure, (named, held))
+        if _version(self.cmd) == (1, 2, 0):
+            self.assertEqual((named[0], held, sure), (14400, (21600, ""), True))
+
+
+@unittest.skipUnless(EXE and Path(EXE).is_file(), "Timegrapher is not installed on this computer")
 class TestARealPowerReserveTest(unittest.TestCase):
     """A Power Reserve Test (0.5.0) through the real recorder: started detached by
     runs.start, watched until it ends, its live file read as a summary and its
@@ -516,30 +613,6 @@ class TestARealPowerReserveTest(unittest.TestCase):
             finally:
                 runs.end(run)
             self.assertEqual((run.heard, run.bph), ([28800] if cuts else [None, 28800], 28800))
-
-    def test_a_watch_with_one_side_far_quieter_is_read_at_twice_the_rate_named(self):
-        # 1.1.0: every second beat a quarter as loud, and the real program names half the watch's rate from
-        # wherever it is read. At twice that it measures the watch whole.
-        os.environ.pop("BENCH_BRIDGE_TIMEGRAPHER_CMD", None)
-        cmd = timegrapher.command(EXE)
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-            root = Path(tmp)
-            timegrapher._run(cmd, ["synth", str(root / "clean.wav"), "--duration", "45", "--snr", "80"],
-                             timeout=60, want_json=False)
-            _one_sided(root / "clean.wav", root / "sided.wav", 0.25)
-            run = runs.Run(id="run-1", reading_key="run-" + "e" * 32, station="stand-1", position="DU",
-                           folder=str(root / "run"), started_at="2026-12-25T08:00:00+00:00", lift=52.0)
-            run.bridge_dir.mkdir(parents=True)
-            first = timegrapher.record(cmd, run.bridge_dir / runs.FIRST_READ_DIR, position="DU",
-                                       seconds=45, audio_file=str(root / "sided.wav"))
-            self.assertEqual(runs._rate_and_doubt(first), (14400, "gave 14,400 bph with no amplitude"))
-            best = runs._read_again(cmd, run, first)
-            if _version(cmd) >= (1, 1, 0):
-                self.assertEqual(runs._rate_and_doubt(best), (28800, ""))
-                self.assertAlmostEqual(best["check"]["rate_s_per_day"], 5.0, delta=1.0)
-            else:
-                self.assertIs(best, first)                   # it cannot cut a sound
-            self.assertFalse((run.bridge_dir / runs.AGAIN_DIR).exists())
 
     def test_a_run_that_clips_says_so_from_its_first_read_to_its_result(self):
         # 0.9.9: the live file, the hour and the recorder's check of the whole run, each as the
