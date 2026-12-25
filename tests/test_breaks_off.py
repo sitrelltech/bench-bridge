@@ -162,21 +162,27 @@ class TestATestThatBreaksOff(PowerReserveCase):
                       self.bench.log_text())
 
     def test_one_whose_recorder_broke_off_starts_over_from_its_first_read(self):
-        os.environ["FAKE_TG_BPH"] = "21600"
+        os.environ["FAKE_TG_BPH"], os.environ["FAKE_TG_CLIPPED"] = "21600", "0.6"
         os.environ["FAKE_TG_PR_S"] = "1.5"
         self.bench.breaks_off(recorders=1, at_s=40)
         self.begin()
         start_over, phases = runs.start_over, []
 
         def starts_over(run):
-            os.environ["FAKE_TG_BPH"] = "18000"                          # what the new first read hears
+            phases.append((run.phase, run.bph, run.first_clipped, bool(run.stop_file)))
+            os.environ["FAKE_TG_BPH"], os.environ["FAKE_TG_CLIPPED"] = "18000", "0"     # what the new first read hears
             start_over(run)
-            phases.append((run.phase, run.bph, run.first_clipped, run.stop_file))
+            phases.append((run.phase, run.bph, run.first_clipped, bool(run.stop_file)))
 
         with mock.patch.object(runs, "start_over", starts_over):
             code, text = self.run_until(self.over)
         self.assertEqual((list(self.server.results), self.server.failed), ([support.RUN_ID], []), text)
-        self.assertEqual(phases, [(runs.FIRST_READ, None, None, "")])
+        self.assertEqual(phases, [(runs.RECORDING, 21600, 0.6, True), (runs.FIRST_READ, None, None, False)])
+        # The server may have the share of the first read that is gone: it is told there is none now.
+        said = [body["summary"] for _, body in self.server.summaries if body.get("summary")]
+        self.assertIn("first_read_clipped_fraction", said[-1])
+        self.assertIsNone(said[-1]["first_read_clipped_fraction"])
+        self.assertNotIn("first_read_clipped_fraction", self.server.results[support.RUN_ID])
         self.assertEqual(len(self.first_reads()), 2)
         held = [argv[argv.index("--bph") + 1] for argv in self.records()]
         self.assertEqual(held, ["21600", "18000"])                       # each what its own first read found
