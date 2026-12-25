@@ -540,6 +540,15 @@ class TestTheBeatRateOfARealSound(unittest.TestCase):
         if _version(self.cmd) == (1, 2, 0):
             self.assertEqual((named[0], held, sure), (14400, (21600, ""), True))
 
+    def test_a_fast_watch_named_at_a_third_of_its_rate(self):
+        # The same as each ten seconds begin, on a 36,000 bph one: 1.2.0 names 12,000 bph from all three places,
+        # and has all the beats of 24,000 bph too. 1.0.1 and 1.1.0 hear no watch, and listen again.
+        _knocks(self.synthetic(36000), self.root / "thirds.wav", 0, 10, 20)
+        named, held, sure = self.settles(self.root / "thirds.wav")
+        self.assertTrue(held[0] == 36000 or not sure, (named, held))
+        if _version(self.cmd) == (1, 2, 0):
+            self.assertEqual((named[0], held, sure), (12000, (36000, ""), True))
+
 
 @unittest.skipUnless(EXE and Path(EXE).is_file(), "Timegrapher is not installed on this computer")
 class TestARealPowerReserveTest(unittest.TestCase):

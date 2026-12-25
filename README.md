@@ -233,19 +233,22 @@ hours pass.
   a 28,800 bph watch as 14,400 bph, or 12,000), or hear no watch where one runs. So a rate is held
   at once only where the read measured the watch whole, with an amplitude, at more than 18,000 bph.
   Any other is looked into first, in the sound of that same take. This opens no microphone, takes
-  a few seconds, and needs Timegrapher 1.1.0 or later, which can cut a recording.
+  a few seconds, and needs Timegrapher 1.1.0 or later, which can cut a recording: with an older
+  one a watch that was measured whole is taken at its word.
 - **In the same sound** the bridge leaves out the first 10 seconds, then the first 20, until the
   watch is measured whole. What it has then can still be too low a rate: noises make a watch read
   as a slower one (1.2.0 read 21,600 bph as 14,400 with a knock in each of the three places, as
   while the next stands are being loaded), and so does one side far quieter than the other, even
   with an amplitude. So a rate of 18,000 bph or less, and one with no amplitude, is also read at
   twice that and at one and a half times it. Where 93 of 100 beats of the faster rate are there,
-  with the same seconds a day, it is the watch's. A noise can hide some of them, so where only 60
-  to 93 are found it is read once more from the 20th second, and if they are not there either this
-  sound settles nothing (up to 36,000 bph: hardly any watch beats faster). Where there are fewer,
-  the first one is held if the watch was measured whole at it. On some watches Timegrapher never
-  finds an amplitude: there one rate from all three places, with the same seconds a day, is enough
-  from 18,000 bph on.
+  with the same seconds a day, that one takes its place and is looked on from in the same way, until
+  none faster is found: a 36,000 bph watch has all the beats of 24,000 bph and of 18,000 too. A
+  noise can hide some of them, so where only 60 to 93 are found it is read once more from the 20th
+  second, and if they are not there either this sound settles nothing (up to 36,000 bph: hardly any
+  watch beats faster). Where there are fewer, the first one is held if the watch was measured whole at
+  it. On some watches Timegrapher never finds an amplitude: there one rate from all three places, with
+  the same seconds a day, is enough from 18,000 bph on. Where one of these reads fails, or they take
+  longer than a minute, the sound settles nothing either.
 - **A rate counts as none** without seconds a day, with fewer than 80 of 100 beats it makes, or,
   below 18,000 bph, with more than 1,000 seconds a day. That is what a noise names.
 - **A slow one is held only when it is sure.** Few watches beat slower than 18,000 bph, and a faster

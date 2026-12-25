@@ -934,8 +934,10 @@ def _read_again(cmd: list, run: Run, document: dict) -> tuple:
     watch, and a watch with one side far quieter is named at half its rate from wherever it is read, even
     with an amplitude: a 28,800 one with a side at a quarter was measured at 14,400 with 135 degrees. So
     the sound is read at twice the best rate and at one and a half times it. Beats that are really there
-    are nearly all found, and give the same seconds a day. On Auto no watch was ever measured whole at a
-    wrong rate faster than SLOW_BPH, so that one is not looked into.
+    are nearly all found, and give the same seconds a day. But they are at a half, a third and two thirds
+    of a watch's rate too, so a rate found that way is looked on from in the same way, until none faster
+    is found: a 36,000 one was named 12,000, and has all the beats of 24,000. On Auto no watch was ever
+    measured whole at a wrong rate faster than SLOW_BPH, so that one is not looked into.
 
     At a watch's own rate 98 of 100 beats and more are found, and at a faster one half of them as a rule,
     and 85 at most in the sounds tried. But a knock at just the wrong moment left 83 to 88 to a watch that
@@ -947,7 +949,11 @@ def _read_again(cmd: list, run: Run, document: dict) -> tuple:
     What is left is sure where the watch was measured whole. On some watches Timegrapher never finds an
     amplitude: there one rate from all three places, with the same seconds a day, is as good as another
     listen, which would open the microphone once more. Not a rate below SLOW_BPH, though: that is what
-    noises make of a faster watch."""
+    noises make of a faster watch.
+
+    Where one of these reads fails, or they take longer than AGAIN_WITHIN_S, the best rate so far is not
+    sure: what was still to be read could have named a faster one. Only where no sound can be cut at all,
+    as before 1.1.0, is a watch that was measured whole taken at its word."""
     folder, found, until = run.bridge_dir / AGAIN_DIR, [document], time.monotonic() + AGAIN_WITHIN_S
     sounds, unclear = {}, False
 
@@ -975,13 +981,35 @@ def _read_again(cmd: list, run: Run, document: dict) -> tuple:
     def best() -> dict:
         return max(found, key=lambda one: (whole(one), rate(one)))
 
-    def beats_of(faster: int, one: dict) -> float:
+    def beats_of(faster: int, look: dict, one: dict) -> float:
         """The share of the beats of this rate that a look for them found, or 0.0 where it heard no watch
-        at this rate, or one with other seconds a day."""
-        check = one["check"]
+        at this rate, or one with other seconds a day than the one it was looked for from."""
+        check = look["check"]
         heard = check.get("watch_heard") is True and number(check.get("bph")) == faster
-        its_own = heard and (number(check.get("rate_s_per_day")) is None or the_same(one, best()))
+        its_own = heard and (number(check.get("rate_s_per_day")) is None or the_same(look, one))
         return _beats_found(check) if its_own else 0.0
+
+    def faster_than(one: dict) -> dict | None:
+        """The look that found nearly all the beats of twice this one's rate, or of one and a half times it.
+        Where it found only some of them this sound is `unclear`, until a look finds nearly all."""
+        nonlocal unclear
+        for faster in (2 * rate(one), 3 * rate(one) // 2):
+            if faster >= HUM_BPH:                                 # the most Timegrapher takes, and never held
+                continue
+            for from_s in AGAIN_FROM_S:
+                look = read(from_s, faster)
+                there = beats_of(faster, look, one)
+                if there >= NEARLY_ALL and the_same(look, one):
+                    log.info("run %s: its sound has the beats of %s bph, not only of %s", run.id, f"{faster:,}",
+                             f"{rate(one):,}")
+                    unclear = False
+                    return look
+                if there < SOME_BEATS or faster > FASTEST_BPH:
+                    break
+                log.info("run %s: its sound has %.0f of 100 beats of %s bph from its second %d on", run.id,
+                         100 * there, f"{faster:,}", from_s)
+                unclear = True
+        return None
 
     log.info("run %s: its first read %s; its sound is read again", run.id,
              _rate_and_doubt(document)[1] or f"gave {rate(document):,} bph, which a faster watch can be read as")
@@ -995,23 +1023,13 @@ def _read_again(cmd: list, run: Run, document: dict) -> tuple:
             return best(), False
         if whole(best()) and named > SLOW_BPH:
             return best(), True
-        for faster in (2 * named, 3 * named // 2):
-            if faster >= HUM_BPH:                                 # the most Timegrapher takes, and never held
-                continue
-            for from_s in AGAIN_FROM_S:
-                one = read(from_s, faster)
-                there = beats_of(faster, one)
-                if there >= NEARLY_ALL and the_same(one, best()):
-                    log.info("run %s: its sound has the beats of %s bph, not only of %s", run.id, f"{faster:,}",
-                             f"{named:,}")
-                    return one, True
-                if there < SOME_BEATS or faster > FASTEST_BPH:
-                    break
-                log.info("run %s: its sound has %.0f of 100 beats of %s bph from its second %d on", run.id,
-                         100 * there, f"{faster:,}", from_s)
-                unclear = True
-        if unclear:
-            return best(), False
+        faster = faster_than(best())
+        shown = faster is not None
+        while faster:
+            found = [faster]                                      # it stands, whatever was named before it
+            faster = faster_than(faster)
+        if shown or unclear:
+            return best(), not unclear
         alike = named >= SLOW_BPH and [rate(one) for one in found] == [named] * 3 and the_same(*found)
         if alike:
             log.info("run %s: its sound gives %s bph from all three places", run.id, f"{named:,}")
@@ -1019,7 +1037,7 @@ def _read_again(cmd: list, run: Run, document: dict) -> tuple:
     except (timegrapher.TimegrapherError, LookupError, OSError, TypeError) as exc:
         log.info("run %s: its sound could not be read again (%s), as with a Timegrapher before 1.1.0", run.id,
                  getattr(exc, "code", type(exc).__name__))
-        return best(), whole(best()) and not unclear
+        return best(), whole(best()) and not sounds
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
