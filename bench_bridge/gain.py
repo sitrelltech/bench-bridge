@@ -209,6 +209,7 @@ def _set_level(device: str, before: Controls, level: float) -> Controls:
 # ─────────────────────────── What was taken ───────────────────────────
 #
 # Beside the bridge's log, for each microphone it has turned down: the level it found it at, and the one it left.
+# While a change is asked for, the level asked for too: it can be made and its answer lost, or the bridge closed.
 
 _levels_kept = threading.Lock()         # two stands can be set at once
 
@@ -234,24 +235,32 @@ def found_at(device: str, level: float) -> float:
         kept = _levels().get(device)
     except OSError:
         kept = None
-    found, left = (number(kept.get(name)) for name in ("found_db", "left_db")) \
-        if isinstance(kept, dict) else (None, None)
-    return found if found is not None and _same(left, level) and found > level else level
+    found, left, asked = (number(kept.get(name)) for name in ("found_db", "left_db", "asked_db")) \
+        if isinstance(kept, dict) else (None, None, None)
+    return found if found is not None and found > level and _left_there(level, left, asked) else level
 
 
-def _keep(device: str, found: float, left: float) -> None:
-    """A microphone found at `found` was left at `left`. Nothing is raised: one that could not be
-    written is, from the next take on, one that was found where it was left."""
+def _left_there(level: float | None, left: float | None, asked: float | None) -> bool:
+    """Whether a microphone at `level` is where the bridge left it, or where it asked for it to be
+    and was not told. A driver rounds what it is asked for to its own steps."""
+    return _same(level, left) or None not in (level, asked) and abs(level - asked) < LEAST_STEP_DB
+
+
+def _keep(device: str, found: float, left: float, asked: float | None = None) -> None:
+    """A microphone found at `found` was left at `left`, and may now be at `asked`. Nothing is
+    raised: one that could not be written is, from the next take on, one that was found where it
+    was left."""
     try:
         with _levels_kept:
             kept = _levels()
             kept.pop(device, None)
-            if found - left >= 0.1:
-                kept[device] = {"found_db": found, "left_db": left}
+            if found - min(left, left if asked is None else asked) >= 0.1:
+                kept[device] = {"found_db": found, "left_db": left, **({} if asked is None else {"asked_db": asked})}
             config._write_atomic(_levels_path(), (json.dumps(kept, indent=2) + "\n").encode("utf-8"))
     except OSError as exc:
-        log.warning("a microphone was turned from %s to %s, and that could not be written down (%s)",
-                    _db(found), _db(left), type(exc).__name__)
+        if asked is None:                                    # else it is written again in a moment
+            log.warning("a microphone was turned from %s to %s, and that could not be written down (%s)",
+                        _db(found), _db(left), type(exc).__name__)
 
 
 # ─────────────────────────── The take's sound ───────────────────────────
@@ -318,10 +327,11 @@ class Setting:
     """One microphone, set by the first seconds of a take of `seconds` recorded from it into
     `folder`. `begin` it as the take starts, a moment before or after. When `again` comes true
     the microphone was changed, and the take is to be ended and started anew, with `begin` in
-    between; the one that stands is then recorded at one level. `finish` it once that is over. A
-    thread of its own does the work, so a round of `run` held up by something else never leaves a
-    level half way. For a `device` that has no name in Windows ("" is the default input) it does
-    nothing at all."""
+    between (what is in `folder` by then is of an earlier take, and not listened to); the one
+    that stands is then recorded at one level. `finish` it once that is over. A thread of its
+    own does the work, so a round of `run` held up by something else never leaves a level half
+    way. For a `device` that has no name in Windows ("" is the default input) it does nothing at
+    all."""
 
     def __init__(self, device: str, folder: Path, seconds: float, microphone: str = "The microphone"):
         self.device, self.folder, self.seconds = device, Path(folder), seconds
@@ -337,6 +347,7 @@ class Setting:
         self.most: float | None = None                       # the highest its level is set to (found_at)
         self.found: float | None = None                      # its level before the bridge first moved it,
         self.left: float | None = None                       # and where the bridge last put it; None: not moved
+        self.asked: float | None = None                      # where it was asked to be, until Windows says it is
         self.was: float | None = None                        # its level before it was first moved in this take
         self.listens, self.peak, self.clips = 0, None, False         # in this take, and what the last one heard
         self.watch_heard: bool | None = None                 # by the take that stood, once it is over
@@ -369,10 +380,12 @@ class Setting:
 
     def stop(self) -> bool:
         """The take is over: nothing is changed until another begins. Returns whether anything was
-        in this one, which is then to be started anew."""
+        in this one, or may still be, and it is then to be started anew."""
         self._over.set()
         if self._thread is not None:
-            self._thread.join(2 * WINDOWS_ANSWERS_S + 5)     # a change Windows hangs on, and how it then stands
+            self._thread.join(4 * WINDOWS_ANSWERS_S)         # one look asks Windows three times at most
+            if self._thread.is_alive():
+                return True
         return self.changed
 
     def finish(self, watch_heard: bool) -> "Setting":
@@ -382,7 +395,7 @@ class Setting:
         self.watch_heard, self.again = watch_heard, False
         if not self.how:
             self._ends()
-        if not watch_heard and not _same(self.found, self.left):
+        if not watch_heard and (self.asked is not None or not _same(self.found, self.left)):
             self._put_back()
         return self
 
@@ -390,9 +403,9 @@ class Setting:
         """Back to where the level was found, unless someone else has set it meanwhile."""
         try:
             self.now = controls(self.device)
-            if _same(self.now.level, self.left):
-                self.now, self.how = _set_level(self.device, self.now, self.found), PUT_BACK
-                _keep(self.device, self.most, self.now.level)
+            if _left_there(self.now.level, self.left, self.asked) and not _same(self.now.level, self.found):
+                self._move(self.found)
+                self.how = PUT_BACK
         except ControlError as exc:
             self.how, self.trouble = REFUSED, str(exc)
         except Exception as exc:
@@ -449,8 +462,8 @@ class Setting:
             return True
         if self.began is None:
             self.now = self.began = controls(self.device)
-            if self.left is not None and not _same(self.now.level, self.left):
-                self.most = self.found = self.left = None    # someone else has set it since: it is found there
+            if self.left is not None and not _left_there(self.now.level, self.left, self.asked):
+                self.most = self.found = self.left = self.asked = None       # someone else has set it since
             if self.now.automatic is not True and not self.now.settable:
                 return self._ends(NO_CONTROLS)
         if sound.seconds > self.until or self._over.is_set():
@@ -475,17 +488,25 @@ class Setting:
         to = min(self.most, max(self.now.lowest, level + change))
         if (to - level) * change <= 0 or abs(to - level) < LEAST_STEP_DB:
             return self._right(LOWEST if change < 0 else QUIET)
-        self.now, self._stands = _set_level(self.device, self.now, to), ""
+        self.found = level if self.found is None else self.found
+        self._move(to)
+        self._stands = ""
         if _same(self.now.level, level):
             return self._ends(STUCK)
         # Said here, and not by comparing where the level is with where it began: up for an empty stand,
         # and down again for the watch then put on it, ends where it began in a take of two loudnesses.
-        self.changed, self.left = True, self.now.level
+        self.changed = True
         self.was = level if self.was is None else self.was
-        self.found = level if self.found is None else self.found
-        _keep(self.device, self.most, self.left)
         self._listen_after_now()
         return True
+
+    def _move(self, to: float) -> None:
+        """Its level, to `to`. Written down before Windows is asked and again as it says where it is."""
+        self.left, self.asked = self.now.level, to
+        _keep(self.device, self.most, self.left, to)
+        self.now = _set_level(self.device, self.now, to)
+        self.left, self.asked = self.now.level, None
+        _keep(self.device, self.most, self.left)
 
     def _right(self, how: str) -> bool:
         """As right as it can be made. Reached by a change, the take starts again at once; found
@@ -516,8 +537,8 @@ class Setting:
         not help. "" when there is nothing, or when it could not be asked (the log says so)."""
         but = {
             LOWEST: "The sound still clips with its level as low as it goes." if self.clips else "",
-            QUIET: "The watch is quiet, and the bridge turns no level up past where it found it."
-                   if self.watch_heard else "",
+            QUIET: "The first seconds were quiet, and the bridge turns no level up past where it found it."
+                   if self.watch_heard else "",             # the watch is, or it was put on after them
             STUCK: "Its level does not move.",
             REFUSED: f"Windows did not take a change to it ({self.trouble}).",
         }.get(self.how, "")

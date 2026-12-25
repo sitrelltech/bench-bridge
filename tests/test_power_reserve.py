@@ -351,12 +351,15 @@ class TestTheFirstRead(PowerReserveCase):
         document = {"schema": "timegrapher.live/1", "position": "DU", "seconds": 45.0,
                     "recorded_s": 45.0, "done": True, "beats_heard": 360,
                     "reading": {"watch_heard": True, "rate_s_per_day": 3.04, "amplitude_deg": 284.44,
-                                "beat_error_unlock_ms": -0.31, "beat_error_source": "unlock", "bph": 28800},
+                                "beat_error_unlock_ms": -0.31, "beat_error_source": "unlock", "bph": 28800,
+                                "caveats": [{"code": "clipped", "fraction": 0.5}]},
                     "strip": {"period_s": 0.125, "beats": [[1.0, 0.1, 0]]},
                     "trend": {"t_s": [30, 40], "rate": [3.1, 3.0], "amplitude": [285.0, 284.0],
                               "beat_error": [0.3, 0.3], "beat_error_source": ["unlock"] * 2}}
         (run.bridge_dir / runs.FIRST_LIVE_FILE).write_text(json.dumps(document), encoding="utf-8")
         out = runs.summary(run)
+        self.assertEqual(out["clipped_fraction"], 0.5)
+        self.assertNotIn("clipped_fraction", runs.summary(run, settling=True))       # 1.0.0: seen to just now
         self.assertIs(out["done"], False)              # the first read's end is not the recorder's
         self.assertEqual(out["trend"], [])
         self.assertEqual((out["amplitude_deg"], out["bph"]), (284.4, 28800))

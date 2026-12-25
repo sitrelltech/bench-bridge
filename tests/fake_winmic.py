@@ -86,8 +86,10 @@ def answer(argv) -> dict:
             return {"error": "Windows answered 0x80070005"}
         if what == "automatic-off" and microphone["automatic"] is not None:
             microphone["automatic"] = bool(microphone.get("comes_back"))
-        if what == "level" and not microphone.get("stuck"):
-            microphone["level_db"] = min(microphone["highest_db"], max(microphone["lowest_db"], float(argv[2])))
+        if what == "level" and not microphone.get("stuck"):       # to its own steps, as a driver does
+            lowest, step = microphone["lowest_db"], microphone["step_db"]
+            level = lowest + round((float(argv[2]) - lowest) / step) * step
+            microphone["level_db"] = min(microphone["highest_db"], max(lowest, level))
         keep(found)
     return {key: microphone[key] for key in
             ("automatic", "level_db", "lowest_db", "highest_db", "step_db", "hardware")}
