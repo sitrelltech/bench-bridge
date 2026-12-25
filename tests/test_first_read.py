@@ -695,6 +695,7 @@ class TestTheNextOnItsStand(FirstReadCase):
 
         def just_set() -> bool:
             held = self.once(lambda: cli._being_set[support.RUN_ID].again)
+            self.bench.pauses.append(5.0)                         # and may be opened again by now
             os.environ["FAKE_TG_PACE"] = "20"                     # and the next one's for its usual one
             return held
 
