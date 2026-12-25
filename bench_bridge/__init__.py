@@ -60,6 +60,8 @@ What it does:
   * A recording that breaks off starts again by itself (1.1.0), as when Windows' own sound engine
     crashes and ends every recording on the computer (engine.py asks Windows' log): a take three
     times at most, a Power Reserve Test in its first ten minutes, from its first read, five times.
+  * `run` tells a server that takes it how each stand's microphone stands (1.1.0, microphones.py):
+    whether it is there, its level and its automatic gain; and when Windows' sound engine crashed.
   * A result's figures the server would not keep are left out, never moved to a
     bound, and a result refused all the same is reported as such, and kept on
     this computer until a person deletes it; `bench-bridge resend` sends it

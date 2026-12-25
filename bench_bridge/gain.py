@@ -129,11 +129,15 @@ def endpoint_of(device: str) -> str:
     return device[len(WINDOWS_INPUT):] if device.startswith(WINDOWS_INPUT) else ""
 
 
+def replaced() -> str:
+    """What a test runs in winmic.py's place (BENCH_BRIDGE_WINMIC_CMD, a JSON list), so no test ever
+    touches a real microphone. "" where nothing does."""
+    return os.environ.get("BENCH_BRIDGE_WINMIC_CMD") or ""
+
+
 def _program() -> list:
-    """winmic.py, run by its path and cut off from everything else (-I). A test replaces it
-    (BENCH_BRIDGE_WINMIC_CMD, a JSON list), so no test ever touches a real microphone."""
-    override = os.environ.get("BENCH_BRIDGE_WINMIC_CMD")
-    return json.loads(override) if override else \
+    """winmic.py, run by its path and cut off from everything else (-I)."""
+    return json.loads(replaced()) if replaced() else \
         [sys.executable, "-I", str(Path(__file__).with_name("winmic.py"))]
 
 
@@ -176,6 +180,18 @@ def _controls(answer: dict) -> Controls:
 def controls(device: str) -> Controls:
     """The controls of a stand's microphone as they stand. Raises ControlError."""
     return _controls(_ask_windows("read", endpoint_of(device)))
+
+
+def look(devices: list) -> list:
+    """How the microphones `devices` stand, each as (state, Controls), asked in one go and with
+    nothing changed (1.1.0; microphones.py). Raises ControlError when Windows does not say."""
+    answer = _ask_windows("look", *(endpoint_of(device) for device in devices))
+    if answer.get("error"):
+        raise ControlError(str(answer["error"])[:200], refused=True)
+    found = answer.get("microphones")
+    if not isinstance(found, list) or len(found) != len(devices) or not all(isinstance(one, dict) for one in found):
+        raise ControlError("the program that asks Windows answered something else")
+    return [(str(one.get("state")), _controls(one)) for one in found]
 
 
 def _change(device: str, before: Controls, what: str, *args) -> Controls:

@@ -8,10 +8,13 @@ gain.py runs this file as a program of its own and reads the one JSON document i
     python -I winmic.py read ID              the controls as they stand
     python -I winmic.py automatic-off ID     turn its automatic gain off
     python -I winmic.py level ID DB          set its level, in dB
+    python -I winmic.py look ID [ID ...]     how each of them stands, changing nothing (1.1.0)
 
 ID is Windows' own name for the microphone. Each prints how the controls stand once it is
 done, {"automatic", "level_db", "lowest_db", "highest_db", "step_db", "hardware"}, a control
-the microphone has not as null; or {"error": "..."} with exit code 1.
+the microphone has not as null; or {"error": "..."} with exit code 1. `look` prints
+{"microphones": [...]}, one for each ID in their order: its "state" (ready, missing, disabled or
+unknown) and, of one that is ready, its controls, where Windows shows them.
 
 It is a program of its own because it calls into Windows through ctypes. A sound driver that
 never answers, or a call that goes wrong inside Windows, then ends this program, and not
@@ -56,6 +59,10 @@ _I_AUTOMATIC = _guid("85401fd4-6de4-4b9d-9869-2d6753a82f3c")     # IAudioAutoGai
 _I_VOLUME = _guid("5cdf2c82-841e-4546-9722-0cf74078229a")        # IAudioEndpointVolume: SetMasterVolumeLevel 6,
 #                                                                  GetMasterVolumeLevel 8, QueryHardwareSupport 19,
 #                                                                  GetVolumeRange 20
+# IMMDeviceEnumerator hands out an IMMDevice: Activate 3, GetState 6. What it answers there, and what the enumerator
+# does to an ID Windows does not know (ERROR_NOT_FOUND). Unplugged is a socket on the computer with nothing in it.
+_STATES = {1: "ready", 2: "disabled", 4: "missing", 8: "missing"}      # active, disabled, not present, unplugged
+_NOT_FOUND = 0x80070490
 _EVERY_CONTEXT = 23                                              # CLSCTX_ALL
 _HARDWARE_VOLUME = 1                                             # ENDPOINT_HARDWARE_SUPPORT_VOLUME
 
@@ -100,14 +107,23 @@ def _let_go() -> None:
     done()
 
 
-def _microphone(endpoint: str) -> _Object:
-    """The microphone Windows calls `endpoint` (an IMMDevice)."""
+def _windows() -> _Object:
+    """What knows every sound device of the computer (an IMMDeviceEnumerator)."""
     ole = ctypes.OleDLL("ole32")
     ole.CoInitializeEx(None, 0)
     out = ctypes.c_void_p()
     ole.CoCreateInstance(ctypes.byref(_ENUMERATOR), None, _EVERY_CONTEXT, ctypes.byref(_I_ENUMERATOR),
                          ctypes.byref(out))
-    return _Object(out.value).make(5, (ctypes.c_wchar_p,), endpoint)
+    return _Object(out.value)
+
+
+def _microphone(windows: _Object, endpoint: str) -> _Object:
+    """The microphone Windows calls `endpoint` (an IMMDevice)."""
+    return windows.make(5, (ctypes.c_wchar_p,), endpoint)
+
+
+def _code(exc: OSError) -> int:
+    return (getattr(exc, "winerror", None) or 0) & 0xFFFFFFFF
 
 
 def _open(microphone: _Object, interface: _GUID) -> _Object:
@@ -162,8 +178,21 @@ def _stand(microphone: _Object, automatic) -> dict:
     }
 
 
+def _look(windows: _Object, endpoint: str) -> dict:
+    """How one microphone stands. One that is ready and shows no controls is ready all the same."""
+    try:
+        microphone = _microphone(windows, endpoint)
+        state = _STATES.get(microphone.value(6, ctypes.c_uint), "unknown")
+    except OSError as exc:
+        return {"state": "missing" if _code(exc) == _NOT_FOUND else "unknown"}
+    try:
+        return {"state": state, **(_stand(microphone, _automatic_gain(microphone)) if state == "ready" else {})}
+    except OSError:
+        return {"state": state}
+
+
 def _do(what: str, endpoint: str, level) -> dict:
-    microphone = _microphone(endpoint)
+    microphone = _microphone(_windows(), endpoint)
     automatic = _automatic_gain(microphone)
     if what == "automatic-off" and automatic is not None:
         automatic.call(4, (ctypes.c_int, ctypes.c_void_p), 0, None)
@@ -178,7 +207,8 @@ def main(argv) -> int:
         what, endpoint = argv[0], argv[1]
         if what == "level":
             level = float(argv[2])
-        if what not in ("read", "automatic-off", "level") or len(argv) != (3 if what == "level" else 2) \
+        if what not in ("read", "automatic-off", "level", "look") \
+                or (what != "look" and len(argv) != (3 if what == "level" else 2)) \
                 or (level is not None and not math.isfinite(level)):
             raise ValueError
     except (IndexError, ValueError):
@@ -188,10 +218,13 @@ def main(argv) -> int:
             answer = {"error": "a microphone's controls are only set on Windows"}
         else:
             try:
-                answer = _do(what, endpoint, level)
+                if what == "look":
+                    windows = _windows()
+                    answer = {"microphones": [_look(windows, each) for each in argv[1:]]}
+                else:
+                    answer = _do(what, endpoint, level)
             except OSError as exc:
-                code = (getattr(exc, "winerror", None) or 0) & 0xFFFFFFFF
-                answer = {"error": f"Windows answered 0x{code:08x}"}
+                answer = {"error": f"Windows answered 0x{_code(exc):08x}"}
             finally:
                 _let_go()
     print(json.dumps(answer), flush=True)

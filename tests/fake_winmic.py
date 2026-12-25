@@ -15,6 +15,8 @@ read it afresh each time, so a take's sound follows a level the moment it is set
     stuck           a change is taken, and the level stays where it was
     comes_back      its automatic gain is on again after each change (a switch that does nothing)
     hangs_s         its driver answers only after so many seconds
+    state           what `look` says of it (ready unless given)
+    no_controls     `look` finds none
 
 With no FAKE_MICS there is no microphone here, as on a computer with none.
 """
@@ -77,6 +79,8 @@ def answer(argv) -> dict:
     """What winmic.py would print for the same arguments."""
     what, endpoint = argv[0], argv[1]
     found = microphones()
+    if what == "look":
+        return {"microphones": [_look(found.get(each)) for each in argv[1:]]}
     microphone = found.get(endpoint)
     if microphone is None:
         return {"error": "Windows answered 0x80070490"}
@@ -91,8 +95,20 @@ def answer(argv) -> dict:
             level = lowest + round((float(argv[2]) - lowest) / step) * step
             microphone["level_db"] = min(microphone["highest_db"], max(lowest, level))
         keep(found)
+    return _controls(microphone)
+
+
+def _controls(microphone: dict) -> dict:
     return {key: microphone[key] for key in
             ("automatic", "level_db", "lowest_db", "highest_db", "step_db", "hardware")}
+
+
+def _look(microphone) -> dict:
+    if microphone is None:
+        return {"state": "missing"}
+    time.sleep(microphone.get("hangs_s", 0))
+    state = microphone.get("state", "ready")
+    return {"state": state, **({} if state != "ready" or microphone.get("no_controls") else _controls(microphone))}
 
 
 def main(argv) -> int:

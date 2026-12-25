@@ -31,6 +31,11 @@ bridge 0.5.0):
                                                   Stop test
     POST /api/v1/bench/runs/{id}/result           the finished test (safe to resend)
 
+and, to a server whose hello says "microphones": true (bridge 1.1.0):
+
+    POST /api/v1/bench/microphones                how each station's microphone stands, and
+                                                  whether Windows' sound engine crashed today
+
 (a run is handed over by the same claim, which then says "runs": true, and a run
 that cannot start or ends with no result is reported by the same fail)
 
@@ -186,6 +191,15 @@ class Client:
         if runs_at_once:
             body["runs_at_once"] = True
         return self._call("POST", "/api/v1/bench/stations", body)
+
+    def microphones(self, rows: list, *, crashes: int, crashed_s_ago=None) -> dict:
+        """Say how each station's microphone stands (1.1.0, microphones.py: by the station's key,
+        never which one it is), how often Windows' sound engine crashed in the last day, and how
+        long ago it last did."""
+        body = {"microphones": rows, "sound_crashes": crashes}
+        if crashed_s_ago is not None:
+            body["sound_crashed_s_ago"] = max(0, round(crashed_s_ago))
+        return self._call("POST", "/api/v1/bench/microphones", body)
 
     def run_summary(self, run_id: str, summary=None, *, stoppable=None) -> dict:
         """A running test's word at the back office's pace, with its summary when there is

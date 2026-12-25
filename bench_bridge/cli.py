@@ -46,8 +46,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import (CONTRACT, LICENCE_NOTICE, __version__, backoffice, config, engine, gain, live, lock, outbox,
-               reading, runs, timegrapher)
+from . import (CONTRACT, LICENCE_NOTICE, __version__, backoffice, config, engine, gain, live, lock, microphones,
+               outbox, reading, runs, timegrapher)
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_KEPT = 0, 1, 2, 3
 log = logging.getLogger("bench_bridge")
@@ -376,6 +376,8 @@ def _say_setting(setting: gain.Setting, before: str = "") -> None:
     the bench where something could not be helped."""
     if setting.how == gain.LEFT_ALONE:
         return
+    if setting.now is not None:
+        microphones.stands(setting.device, setting.now)
     log.info("%s", setting.note())
     if setting.words():
         say(before + setting.words())
@@ -1642,6 +1644,7 @@ def _rounds(client: backoffice.Client, settings: config.Settings, cmd: list, *, 
             say(f"{_stamp()} Connected again.")
             log.info("run: connected again")
             troubles = 0
+            microphones.forget_told()
         wait = _poll_wait(answer, wait)
         request = answer.get("request")
         if isinstance(request, dict):
@@ -1676,6 +1679,8 @@ def _rounds(client: backoffice.Client, settings: config.Settings, cmd: list, *, 
                 takes_runs = sent == STATIONS_ON
         if isinstance(request, dict):
             continue             # ask again at once: the next request may be waiting
+        if takes_runs:           # the server has this bench's stations
+            microphones.tell(client, settings)
         _pause(wait)
     return EXIT_OK
 

@@ -87,6 +87,8 @@ class FakeServer:
         self.failed = []             # (request id, reason)
         # Power Reserve Tests (0.5.0)
         self.takes_microphones = False       # what hello says ("microphones": true, 1.1.0)
+        self.microphones = []        # every report of how the microphones stand
+        self.status_for_microphones = []     # statuses to answer the next ones with, then 200
         self.takes_runs = False      # what hello says ("power_reserve": true)
         self.summary_every_s = 30
         self.draws_own_trend = True  # what hello says ("run_trend": true)
@@ -213,6 +215,11 @@ class FakeServer:
                     if server.status_for_stations:
                         return self._send(server.status_for_stations, {"detail": "Those stations were refused."})
                     return self._send(200, {"ok": True, "stations": len((body or {}).get("stations") or [])})
+                if method == "POST" and self.path == "/api/v1/bench/microphones":
+                    server.microphones.append(body)
+                    if server.status_for_microphones:
+                        return self._send(server.status_for_microphones.pop(0), {"detail": "Those were refused."})
+                    return self._send(200, {"ok": True})
                 if method == "POST" and self.path.startswith("/api/v1/bench/runs/"):
                     _, _, _, _, _, rid, what = self.path.split("/")
                     if what == "summary":
@@ -345,7 +352,7 @@ class Bench:
             "FAKE_TG_BREAKS", "FAKE_TG_PR_BREAKS", "FAKE_TG_BREAK_S", "FAKE_CRASHES", "BENCH_BRIDGE_CRASH_LOG_CMD")
 
     def __enter__(self):
-        from bench_bridge import cli, engine, timegrapher
+        from bench_bridge import cli, timegrapher
         self._interactive, self._ask = cli._interactive, cli._ask
         cli._interactive = lambda: False        # never wait for someone to type
         self._pause, self.pauses = cli._pause, []
@@ -370,23 +377,31 @@ class Bench:
         # (1.1.0) reads this computer's own log, which may hold a crash of today (fake_wevtutil.py).
         os.environ["BENCH_BRIDGE_WINMIC_CMD"] = json.dumps([sys.executable, str(TESTS / "fake_winmic.py")])
         os.environ["BENCH_BRIDGE_CRASH_LOG_CMD"] = json.dumps([sys.executable, str(TESTS / "fake_wevtutil.py")])
-        engine._known.clear()
+        self._forget_the_sound()
         timegrapher._CAN_STOP.clear()           # each test says which Timegrapher it has
         self.argv_log = root / "timegrapher-argv.jsonl"
         os.environ["FAKE_TG_ARGV_LOG"] = str(self.argv_log)
         self.root = root
         return self
 
+    @staticmethod
+    def _forget_the_sound() -> None:
+        """What the bridge knows of this computer's microphones and of its sound engine (1.1.0)."""
+        from bench_bridge import engine, microphones
+        for kept in (engine._known, microphones._known, microphones._said):
+            kept.clear()
+        microphones.forget_told()
+
     def __exit__(self, *exc):
         import logging
-        from bench_bridge import cli, engine, timegrapher
+        from bench_bridge import cli, timegrapher
         cli._interactive, cli._ask = self._interactive, self._ask
         cli._pause = self._pause
         while cli._being_set:                   # a bridge that ended takes these with it
             cli._being_set.popitem()[1].finish(True)
         timegrapher.WATCH_EVERY_S = self._watch_every
         timegrapher._CAN_STOP.clear()
-        engine._known.clear()
+        self._forget_the_sound()
         logger = logging.getLogger("bench_bridge")
         for handler in list(logger.handlers):
             handler.close()

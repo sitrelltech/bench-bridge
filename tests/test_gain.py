@@ -1220,9 +1220,18 @@ class TestTheProgramThatAsksWindows(unittest.TestCase):
             winmic._let_go()
         self.assertEqual(closed, [("ole32", None)])
 
-    def test_it_does_three_things_and_turning_the_automatic_gain_on_is_not_one(self):
-        for args in ((), ("read",), ("automatic-on", self.NOBODY), ("mute", self.NOBODY), ("level", self.NOBODY),
-                     ("level", self.NOBODY, "nan"), ("level", self.NOBODY, "loud"), ("read", self.NOBODY, "0")):
+    def test_a_look_answers_for_each_microphone_whether_it_is_there(self):
+        code, answer = self.ask("look", self.NOBODY, self.NOBODY)
+        if sys.platform == "win32":
+            self.assertIn((code, answer), [(0, {"microphones": [{"state": state}] * 2}) for state in
+                                           ("missing", "unknown")])
+        else:
+            self.assertEqual((code, list(answer)), (1, ["error"]))
+
+    def test_it_does_four_things_and_turning_the_automatic_gain_on_is_not_one(self):
+        for args in ((), ("read",), ("look",), ("automatic-on", self.NOBODY), ("mute", self.NOBODY),
+                     ("level", self.NOBODY), ("level", self.NOBODY, "nan"), ("level", self.NOBODY, "loud"),
+                     ("read", self.NOBODY, "0")):
             self.assertEqual(self.ask(*args), (1, {"error": "not something this program does"}), args)
 
 

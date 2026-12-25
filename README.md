@@ -14,7 +14,7 @@ still `timegrapher`, and this page calls it Timegrapher.
   when the server says it is stored. The server stores a reading once however often it is sent.
 
 The back office is the shop's own server and is not part of this repository. The bridge
-speaks the nine calls listed under "What it sends"; a server that answers them takes its
+speaks the ten calls listed under "What it sends"; a server that answers them takes its
 readings.
 
 ## What it does
@@ -35,6 +35,9 @@ readings.
   (see "Sound that clips").
 - **A recording that breaks off starts again**, as when Windows' own sound engine crashes, which
   ends every recording on the computer (see "When a recording breaks off").
+- **How the microphones stand.** Staff see in the back office whether each stand's microphone is
+  plugged in and how it is set, and whether Windows' sound crashed (see "What the server is told
+  of the microphones").
 
 Update the bridge BEFORE Timegrapher: it is written to read the Timegrapher it knows and the
 one after it.
@@ -454,6 +457,23 @@ of the last day when a recording has broken off, and for nothing else in it. Whe
 it says "The recording broke off." A server that knows the word is told `sound_crashed` when the
 last try failed too; one from before it, `timegrapher_failed`.
 
+## What the server is told of the microphones
+
+Since 1.1.0 `run` tells the server how each stand's microphone stands, so that staff see from
+their own desk why a stand hears nothing:
+
+- whether it is there: plugged in, not found (not plugged in, or in another USB port, where it can
+  count as a new microphone), or switched off in Windows; or that the stand listens to the default
+  input;
+- its level, and whether its automatic gain is on;
+- how often Windows' sound engine crashed in the last day, and how long ago.
+
+It asks Windows for the first two every half minute while it waits for work, which changes nothing
+and opens no microphone, and sends them when something changed. One a Power Reserve Test records
+from is not asked about; it stands as the test's first 45 seconds left it. A stand is named by its
+key: which microphone it is stays on this computer. A server whose hello does not say
+`"microphones": true` is told nothing, and Windows is then not asked.
+
 ## Take a reading by hand
 
 Put the watch on the stand, dial up, and name its work order:
@@ -515,7 +535,7 @@ The token is never printed, never logged and never written into the settings fil
 
 ## What it sends
 
-Nine calls, all started by the bridge, all with `Authorization: Bearer <token>`:
+Ten calls, all started by the bridge, all with `Authorization: Bearer <token>`:
 
 | Call | What for |
 |---|---|
@@ -526,6 +546,7 @@ Nine calls, all started by the bridge, all with `Authorization: Bearer <token>`:
 | `POST /api/v1/bench/requests/{id}/progress` | `run` only, about once a second while Timegrapher listens: still listening, with the live view (up to 400 beats of three numbers each, and up to twelve running figures, among them the beat rate heard as Timegrapher gives it: `bph_measured`, which it works out from the rate, and `bph_heard`, the rate it names where it is not the one listened at; and `clipped_fraction`, the share of the beats whose sound clipped, where it notes one; only to a server that says it takes it). The answer says when staff cancelled |
 | `POST /api/v1/bench/requests/{id}/fail` | `run` only: the reading could not be taken, or a Power Reserve run could not start or ended with no result, with one short code from a fixed list (never Timegrapher's own words) |
 | `POST /api/v1/bench/stations` | `run` only, when it starts, to a server that takes Power Reserve Tests: this bench's stations, each a key, a name and a position, and that it can run several recorders at once; sent again every minute while the server could not take them. Every claim then says it runs tests |
+| `POST /api/v1/bench/microphones` | `run` only, to a server whose hello says it takes them (1.1.0): for each station by its key a state (`ready`, `missing`, `disabled`, `default` or `unknown`), its microphone's level in dB and whether its automatic gain is on (each null where Windows gives none), how often Windows' sound engine crashed in the last day, and how many seconds ago it last did; when `run` starts, when something changed, and after the server could not be reached |
 | `POST /api/v1/bench/runs/{id}/summary` | `run` only, at the server's pace (`summary_every_s` in the hello) while a recorder runs: the latest reading (with the beat rate heard, `bph_measured` and `bph_heard`, as on the live view: `bph_heard` says the rate held is not the watch's; and `clipped_fraction`, likewise), the share of the first read's beats that clipped where any worth noting did (`first_read_clipped_fraction`, 0.9.9), and the trend: to a server that draws it, the run's own, the last 65 minutes (up to 260 points of four numbers, one a quarter minute) and the whole run (up to 330, one a quarter hour) with the seconds a point of each stands for; to any other, Timegrapher's own list (up to 300 points); and whether the run can be stopped early. The answer says when staff abandoned the run, or stopped it by hand |
 | `POST /api/v1/bench/runs/{id}/result` | `run`, when a recorder ends: Timegrapher's power-reserve document, with the lift angle it used, its version and the beat rate, and since 0.9.9 the share of the beats whose sound clipped, in the first read (`first_read_clipped_fraction`), over the whole run (`clipped_fraction`) and in each hour (its own `clipped_fraction`), each only where there is one; and `resend`, for a result the server refused. Safe to send again |
 
@@ -561,8 +582,9 @@ recording at its real speed while a made-up microphone is set: the bridge must b
 the take's sound while the program writes it, and to start the take again in the same folder.
 `tests/test_run.py` holds `run`, `tests/test_live.py` the live view, `tests/test_power_reserve.py`
 the Power Reserve Tests, `tests/test_gain.py` the setting of the microphones,
-`tests/test_breaks_off.py` what starts again by itself and `tests/test_stand_in.py` the stand-in's
-own promises to the other tests. No test touches a real microphone, or this computer's log:
+`tests/test_breaks_off.py` what starts again by itself, `tests/test_microphones.py` what the server
+is told of the microphones and `tests/test_stand_in.py` the stand-in's own promises to the other
+tests. No test touches a real microphone, or this computer's log:
 `tests/fake_winmic.py` stands in for the program that asks Windows about one, with made-up ones,
 and `tests/fake_wevtutil.py` for the one that reads the log.
 
