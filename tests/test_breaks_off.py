@@ -595,6 +595,12 @@ class TestTheirTurns(ATestThatBreaksOff):
         self.assertAlmostEqual(runs.opens_in(), engine.CALM_S, delta=1)
         self.bench.pauses.append(engine.CALM_S)
         self.assertEqual(runs.opens_in(), 0)                             # it is seen once
+        self.assertEqual(runs._broken_off, {"one"})
+        run = runs.Run(id="one", reading_key="k", station="stand-1", position="DU",
+                       folder=str(self.bench.root / "a run"))
+        run.bridge_dir.mkdir(parents=True)
+        runs.finish(run, "failed")
+        self.assertEqual((runs._broken_off, list(runs._children)), (set(), ["two"]))     # and forgotten with its test
         runs._children.clear()
 
     def test_the_last_of_two_waits_is_the_one_that_counts(self):

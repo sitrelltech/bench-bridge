@@ -1041,8 +1041,18 @@ class TestAPowerReserveTest(InATake, PowerReserveCase):
     def test_one_that_broke_off_is_none_of_the_times_its_microphone_may_ask_for(self):
         # 1.1.0: each broke off in its first second, and the microphone is set in the one that did not.
         self.bench.breaks_off(takes=gain.AGAIN_AT_MOST + 1)
-        code, text = self.run_until(lambda: bool(self.server.results or self.server.failed))
+        begun, begin = [], gain.Setting.begin
+
+        def begins(setting):
+            begun.append((setting.takes, setting.lost))
+            return begin(setting)
+
+        with mock.patch.object(gain.Setting, "begin", begins):
+            code, text = self.run_until(lambda: bool(self.server.results or self.server.failed))
         self.assertEqual((list(self.server.results), self.server.failed), ([support.RUN_ID], []), text)
+        broke_off = self.states()[support.RUN_ID].broke_off
+        self.assertEqual(begun[-1], (gain.AGAIN_AT_MOST + 2, broke_off), begun)    # each it started again for, once
+        self.assertGreaterEqual(broke_off, gain.AGAIN_AT_MOST)       # the first can have been set by then: that counts
         self.assertEqual((self.level(), self.bench.microphone("mic_a")["automatic"]), (-4.0, False))
         self.assertEqual(len(self.first_reads()), gain.AGAIN_AT_MOST + 3)          # one was set, and one stood
 
