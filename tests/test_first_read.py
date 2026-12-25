@@ -72,13 +72,14 @@ AS_A_FASTER_ONE = ", as a faster watch can in a noise or with one side hardly he
 
 
 class TestWhatSettlesIt(unittest.TestCase):
-    def after(self, *checks, sure=False):
+    def after(self, *checks, sure=False, others=False):
         """What comes of these reads, one after the other: the rate held or why there is none, how many
-        it took, and what was said of each that did not settle it. The last is `sure` or not."""
+        it took, and what was said of each that did not settle it. The last is `sure` or not, or None, and
+        so are the `others`."""
         heard, said = [], []
         for n, check in enumerate(checks, 1):
             try:
-                return runs.settled({"check": check}, heard, sure and n == len(checks)), len(heard), said
+                return runs.settled({"check": check}, heard, sure if n == len(checks) else others), len(heard), said
             except runs.ListenAgain as exc:
                 said.append(str(exc))
             except runs.RunError as exc:
@@ -129,6 +130,19 @@ class TestWhatSettlesIt(unittest.TestCase):
             with self.subTest(reads=reads):
                 self.assertEqual(self.after(*reads)[:2], (why, len(reads)))
 
+    def test_one_whose_sound_left_a_faster_rate_open_gave_none_however_often_it_comes(self):
+        # A 36,000 bph one can be read at 24,000 or 18,000 every time, and the look that would show it be cut
+        # short, or spoilt by a noise, every time as well.
+        none = "Two listens of 45 seconds gave no beat rate to hold: the last "
+        for read, words in ((doubtful(24000), "gave 24,000 bph with no amplitude"), (whole(18000), "gave 18,000 bph"),
+                            (whole(14400), "gave 14,400 bph")):
+            with self.subTest(read=read):
+                held, listens, said = self.after(read, read, sure=None, others=None)
+                self.assertEqual((held, listens), (f"{none}{words}{AS_A_FASTER_ONE}.", 2))
+                self.assertEqual(said, [f"The first 45 seconds {words}{AS_A_FASTER_ONE}."])
+        self.assertEqual(self.after(doubtful(24000), WHOLE, sure=True, others=None)[:2], (28800, 2))
+        self.assertEqual(self.after(whole(18000), NO_WATCH, others=None)[0], f"{none}heard no regular beat.")
+
     def test_what_a_rate_lacks(self):
         for over, rate, words in (
                 ({}, 28800, ""),
@@ -175,9 +189,9 @@ class TestWhatSettlesIt(unittest.TestCase):
             again.append(True)
             raise SystemExit                                                # ends its thread with no word
 
-        for check, sure, read in ((WHOLE, True, False), (whole(19800), True, False), (whole(18000), True, True),
-                                  (whole(14400), True, True), (whole(14400, amplitude_deg=135.0), False, True),
-                                  (doubtful(28800), False, True), (NO_WATCH, False, True)):
+        for check, sure, read in ((WHOLE, True, False), (whole(19800), True, False), (whole(18000), None, True),
+                                  (whole(14400), None, True), (whole(14400, amplitude_deg=135.0), None, True),
+                                  (doubtful(28800), None, True), (NO_WATCH, None, True)):
             with self.subTest(check=check), mock.patch.object(runs, "_read_again", gone):
                 document, again[:] = {"check": check}, []
                 while True:
@@ -241,8 +255,8 @@ class TestTheBestOfOneSound(unittest.TestCase):
                 # Only some of the beats of the first faster one, and nearly all of the next.
                 (third, [some, some, doubtful(18000), NO_WATCH, NO_WATCH], doubtful(18000), True,
                  [(24000, 10), (24000, 20), (18000, 10), (36000, 10), (27000, 10)]),
-                # Only some of those of the last one: what was found before it is not sure.
-                (third, [doubtful(24000), NO_WATCH, whole(36000, beats_found=130), NO_WATCH], doubtful(24000), False,
+                # Only some of those of the last one: it can be the watch's as well, so this sound tells no rate.
+                (third, [doubtful(24000), NO_WATCH, whole(36000, beats_found=130), NO_WATCH], doubtful(24000), None,
                  [(24000, 10), (48000, 10), (36000, 10), (36000, 20)]),
                 # Seconds a day are compared with the rate it was looked for from, not with the first one's.
                 (third, [doubtful(24000, rate_s_per_day=25.0), NO_WATCH, whole(36000, rate_s_per_day=45.0), NO_WATCH],
@@ -273,24 +287,24 @@ class TestTheBestOfOneSound(unittest.TestCase):
                 (half, [some, WHOLE, NO_WATCH, NO_WATCH], WHOLE, True, [(28800, 10), (28800, 20), *and_on]),
                 (half, [whole(beats_found=72), doubtful(28800), NO_WATCH, NO_WATCH], doubtful(28800), True,
                  [(28800, 10), (28800, 20), *and_on]),
-                # Nor are they there: this sound tells neither rate, however whole the slower one is.
-                (half, [some, NO_WATCH, NO_WATCH], half[0], False, [(28800, 10), (28800, 20), (21600, 10)]),
-                (half, [some, some, NO_WATCH], half[0], False, [(28800, 10), (28800, 20), (21600, 10)]),
+                # Nor are they there: this sound tells no rate, however whole the slower one is.
+                (half, [some, NO_WATCH, NO_WATCH], half[0], None, [(28800, 10), (28800, 20), (21600, 10)]),
+                (half, [some, some, NO_WATCH], half[0], None, [(28800, 10), (28800, 20), (21600, 10)]),
                 # One with no seconds a day can be the watch as well, and is never taken for it.
-                (half, [some, whole(rate_s_per_day=None, beats_found=100), NO_WATCH], half[0], False,
+                (half, [some, whole(rate_s_per_day=None, beats_found=100), NO_WATCH], half[0], None,
                  [(28800, 10), (28800, 20), (21600, 10)]),
-                ([whole(18000)], [whole(36000, rate_s_per_day=None), NO_WATCH, NO_WATCH], whole(18000), False,
+                ([whole(18000)], [whole(36000, rate_s_per_day=None), NO_WATCH, NO_WATCH], whole(18000), None,
                  [(36000, 10), (36000, 20), (27000, 10)]),
                 (half, [whole(rate_s_per_day=36.0, beats_found=105), NO_WATCH], half[0], False,
                  [(28800, 10), (21600, 10)]),
-                (half, [some, whole(beats_found=111), NO_WATCH], half[0], False,        # 92.5 of 100
+                (half, [some, whole(beats_found=111), NO_WATCH], half[0], None,         # 92.5 of 100
                  [(28800, 10), (28800, 20), (21600, 10)]),
-                ([whole(14400)], [some, NO_WATCH, NO_WATCH], whole(14400), False,
+                ([whole(14400)], [some, NO_WATCH, NO_WATCH], whole(14400), None,
                  [(28800, 10), (28800, 20), (21600, 10)]),
-                ([whole(18000)], [NO_WATCH, whole(27000, beats_found=80), NO_WATCH], whole(18000), False,
+                ([whole(18000)], [NO_WATCH, whole(27000, beats_found=80), NO_WATCH], whole(18000), None,
                  [(36000, 10), (27000, 10), (27000, 20)]),
                 ([doubtful(18000)] * 3, [doubtful(36000, beats_found=127), NO_WATCH, NO_WATCH], doubtful(18000),
-                 False, [(36000, 10), (36000, 20), (27000, 10)]),
+                 None, [(36000, 10), (36000, 20), (27000, 10)]),
                 # The other faster one can still be the watch's.
                 (half, [some, NO_WATCH, whole(21600), NO_WATCH, NO_WATCH], whole(21600), True,
                  [(28800, 10), (28800, 20), (21600, 10), (43200, 10), (32400, 10)]),
@@ -343,21 +357,19 @@ class TestTheBestOfOneSound(unittest.TestCase):
             with self.subTest(bph=bph):
                 self.assertEqual(self.read_again(doubtful(bph), [doubtful(bph)] * 2 + [NO_WATCH])[2][2:], tried)
 
-    def test_one_that_cannot_be_read_leaves_the_best_there_is(self):
+    def test_one_that_is_not_read_to_the_end_tells_no_rate_and_the_best_is_what_is_said_of_it(self):
         gone = timegrapher.TimegrapherError("it did not finish", "timed_out")
-        for first, answers, best, sure in ((doubtful(14400), [gone], doubtful(14400), False),
-                                           (NO_WATCH, [doubtful(28800), gone], doubtful(28800), False),
-                                           (doubtful(28800), [doubtful(28800)] * 2 + [gone], doubtful(28800), False),
-                                           (doubtful(14400), [doubtful(14400), whole(14400), NO_WATCH, gone],
-                                            whole(14400), False),
-                                           # Whether a faster one is there is open.
-                                           (whole(18000), [gone], whole(18000), False),
-                                           (whole(14400), [WHOLE, gone], WHOLE, False),
-                                           (doubtful(12000), [doubtful(12000), doubtful(12000), doubtful(24000),
-                                                              NO_WATCH, gone], doubtful(24000), False),
-                                           (whole(14400), [whole(beats_found=105), gone], whole(14400), False)):
+        for first, answers, best in ((doubtful(14400), [gone], doubtful(14400)),
+                                     (NO_WATCH, [doubtful(28800), gone], doubtful(28800)),
+                                     (doubtful(28800), [doubtful(28800)] * 2 + [gone], doubtful(28800)),
+                                     (doubtful(14400), [doubtful(14400), whole(14400), NO_WATCH, gone], whole(14400)),
+                                     (whole(18000), [gone], whole(18000)),
+                                     (whole(14400), [WHOLE, gone], WHOLE),
+                                     (doubtful(12000), [doubtful(12000), doubtful(12000), doubtful(24000), NO_WATCH,
+                                                        gone], doubtful(24000)),
+                                     (whole(14400), [whole(beats_found=105), gone], whole(14400))):
             with self.subTest(first=first, answers=answers):
-                self.assertEqual(self.read_again(first, answers)[:2], (best, sure))
+                self.assertEqual(self.read_again(first, answers)[:2], (best, None))
 
     def test_where_no_sound_can_be_cut_a_watch_measured_whole_is_taken_at_its_word(self):
         # Timegrapher before 1.1.0 has no `excerpt`: there is nothing more to ask it.
