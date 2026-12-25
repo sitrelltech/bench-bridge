@@ -209,6 +209,17 @@ class TestTheRule(GainCase):
         looks.join(20)
         self.assertEqual(found, [14.0])
 
+    def test_two_stands_that_write_it_down_at_once_do_not_write_over_each_other(self):
+        # Each writes the whole file: one that read it before the other wrote would take the other's out again.
+        read = gain._levels
+        with mock.patch.object(gain, "_levels", lambda: (read(), time.sleep(0.3))[0]):
+            stands = [threading.Thread(target=gain._keep, args=(mic, 14.0, 2.0), daemon=True) for mic in (A, B)]
+            for stand in stands:
+                stand.start()
+            for stand in stands:
+                stand.join(20)
+        self.assertEqual([gain.found_at(mic, 2.0) for mic in (A, B)], [14.0, 14.0])
+
     def test_nothing_is_changed_once_the_reading_is_near(self):
         # Timegrapher reads from 20 seconds on, or from half of a shorter take.
         for seconds, until in ((80, 20), (45, 20), (30, 15), (20, 10)):
