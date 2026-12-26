@@ -17,7 +17,17 @@ read it afresh each time, so a take's sound follows a level the moment it is set
     hangs_s         its driver answers only after so many seconds
     state           what `look` says of it (ready unless given)
     no_controls     `look` finds none
+    headset         it is one, so it is never the `only` microphone
+    enhancements    Windows' "Audio enhancements" are on for it (off unless given)
+    effects         the programs attached to its sound, as winmic.py gives them (none unless given)
+    called          their names, by class id
+    gone_on_with    those Windows has on a recording of it, whatever was attached or taken off
+                    since it last came on
+    comes_off       so many times the program that asks is ended while the microphone is off
+    attached_again  someone attaches these again as soon as they are taken off
+    switched        how often it was switched off and on
 
+What a take finds on its sound as it begins is written down (opened), for support.Bench.opened.
 With no FAKE_MICS there is no microphone here, as on a computer with none.
 """
 
@@ -75,16 +85,30 @@ def sound(microphone: dict, seconds: float) -> bytes:
     return (beat * round(seconds * 8)).tobytes()
 
 
-def answer(argv) -> dict:
-    """What winmic.py would print for the same arguments."""
-    what, endpoint = argv[0], argv[1]
+def opened(endpoint: str) -> None:
+    """A take of it begins: what is on its sound just then goes in a list of its own."""
+    one = microphones()[endpoint]
+    on = _names({**one, "effects": one.get("gone_on_with", one.get("effects", {}))})
+    with open(os.environ["FAKE_MICS"] + ".opened", "a", encoding="utf-8") as file:
+        file.write(json.dumps([endpoint, on + ["Audio enhancements"] * bool(one.get("enhancements"))]) + "\n")
+
+
+def answer(argv) -> dict | None:
+    """What winmic.py would print for the same arguments, or None where it is ended before it can."""
+    what, endpoint = argv[0], "".join(argv[1:2])
     found = microphones()
     if what == "look":
         return {"microphones": [_look(found.get(each)) for each in argv[1:]]}
+    if what == "only":
+        ready = [name for name, one in found.items() if one.get("state", "ready") == "ready"]
+        return {"id": ready[0] if len(ready) == 1 and not found[ready[0]].get("headset") else None}
     microphone = found.get(endpoint)
     if microphone is None:
-        return {"error": "Windows answered 0x80070490"}
+        return {"state": "missing", "enhancements": False, "effects": {}, "names": []} if what == "effects" \
+            else {"error": "Windows answered 0x80070490"}
     time.sleep(microphone.get("hangs_s", 0))
+    if what in ("effects", "effects-off", "effects-back", "read-again"):
+        return _effects(what, argv[2:], found, microphone)
     if what != "read":
         if microphone.get("refuses"):
             return {"error": "Windows answered 0x80070005"}
@@ -96,6 +120,38 @@ def answer(argv) -> dict:
             microphone["level_db"] = min(microphone["highest_db"], max(lowest, level))
         keep(found)
     return _controls(microphone)
+
+
+def _effects(what: str, given, found: dict, microphone: dict) -> dict | None:
+    attached, ready = microphone.setdefault("effects", {}), microphone.get("state", "ready") == "ready"
+    microphone.setdefault("gone_on_with", dict(attached))
+    if what != "effects":
+        if microphone.get("refuses"):
+            return {"error": "Windows answered 0x80070005"}
+        changed = attached if what == "effects-off" else json.loads(given[0])["effects"] if given else {}
+        anew = what == "read-again" or ready and bool(changed)
+        if what == "effects-off":
+            attached.clear()
+            microphone["enhancements"] = False
+        elif what == "effects-back":
+            attached.update(json.loads(given[0])["effects"])
+            microphone["enhancements"] = json.loads(given[0])["enhancements"] or microphone.get("enhancements", False)
+        if anew and microphone.get("comes_off"):
+            microphone.update(comes_off=microphone["comes_off"] - 1, state="disabled")
+            keep(found)
+            return None
+        if anew:
+            microphone.update(state="ready", gone_on_with=dict(attached), switched=microphone.get("switched", 0) + 1)
+        attached.update(microphone.get("attached_again", {}))
+        keep(found)
+    return {"state": microphone.get("state", "ready"), "enhancements": bool(microphone.get("enhancements")),
+            "effects": dict(attached), "names": _names(microphone)}
+
+
+def _names(microphone: dict) -> list:
+    called = microphone.get("called", {})
+    return [called.get(one, one) for holds in microphone.get("effects", {}).values()
+            for one in ([holds] if isinstance(holds, str) else holds)]
 
 
 def _controls(microphone: dict) -> dict:
@@ -113,6 +169,8 @@ def _look(microphone) -> dict:
 
 def main(argv) -> int:
     said = answer(argv)
+    if said is None:
+        return 1
     print(json.dumps(said))
     return 1 if "error" in said else 0
 

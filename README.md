@@ -33,6 +33,9 @@ readings.
   reading begins, so that its sound does not clip: an amplitude read from cut-off ticks is off.
   Where it clips all the same the bridge says so, at the bench and with the figures it sends
   (see "Sound that clips").
+- **Nothing done to the watch's sound.** Windows and a computer's maker put sound effects for
+  calls on every microphone. The bridge turns them off on the stands' microphones (see "The
+  computer's own sound effects").
 - **A recording that breaks off starts again**, as when Windows' own sound engine crashes, which
   ends every recording on the computer (see "When a recording breaks off").
 - **How the microphones stand.** Staff see in the back office whether each stand's microphone is
@@ -383,7 +386,7 @@ Windows names alike, are told apart by where the watch is. Type the number of th
 the watch, or press Enter to listen again. `check` listens to every stand's microphone the same
 way, at once, for a look before a test. Listening needs the microphones, so close the running
 bridge first; each short take is deleted after. These only listen: they say where the sound
-clips and set no microphone.
+clips and set no level.
 
 Close Timegrapher's own app (Open Timegrapher, from 1.2.0) while tests run, or any other
 program that listens to a stand's microphone: a recording that starts on a microphone another
@@ -438,7 +441,8 @@ microphone is opened once. After three times the next take stands, whatever it s
   same slider. Set by hand, the level is where the bridge finds it from then on.
 - A stand on "the default input" is left as it is, since that can be a headset as well as the
   stand's microphone; `run` says so when it starts. Give the stand its own microphone
-  (`bench-bridge stations set`) and it is set like the others.
+  (`bench-bridge stations set`) and it is set like the others. Since 1.2.0 it is set where the
+  computer has only one microphone, and that is no headset: there is no other it could be.
 - No microphone is touched while a Power Reserve Test records from it, or may: a test on a stand
   that is on "the default input" can be on any of them, so while it records none is set. The same
   goes for a test this computer has and cannot read, until nothing was written in its folder for
@@ -474,6 +478,47 @@ It is a warning and no more: the check or the test goes on and is posted as it w
 `stations check` after a change shows whether it helped. What helps where the level cannot: the
 watch seated another way on its stand, or a microphone that takes more.
 
+## The computer's own sound effects
+
+Windows, and the maker of a computer's sound hardware, can have programs of theirs work on the
+sound of every microphone plugged into the computer, whoever made the microphone: noise
+suppression, echo cancellation, an automatic gain, an equalizer. They are for calls. A watch's
+tick is no voice, and nothing tells them that this microphone listens to a watch.
+
+On one computer with Windows 11 both kinds were found, and looked at:
+
+- **An add-on of the computer's maker** was on every microphone, and Windows' sound engine crashed
+  at about one opening of a microphone in sixteen. With it taken off, none of 730 openings did it.
+- **Windows' own noise suppression** was on as well. Of three watches timed with it on and off by
+  turns, one read 4 to 5 seconds a day fast and 11 degrees high with it, and the others the same.
+
+So since 1.2.0 the bridge turns them off on the stands' microphones, whoever made them: as `run`
+starts, and again before each reading and test, before `clock` and before `stations check`, since a
+maker's add-on can be put back when the computer starts or the microphone is plugged in.
+
+1. What is on the microphone is written down first, so that it can be put back as it was.
+2. The microphone's "Audio enhancements" are turned off, as in Windows' own sound settings.
+3. An add-on attached to the microphone is taken off it: turned off in the settings, it is loaded
+   into Windows' sound engine all the same. The microphone is switched off meanwhile, for a tenth of
+   a second, since Windows reads what is attached to a microphone as it comes on. It keeps its level
+   and its place as the default input. A program that is recording from it just then loses it.
+
+The window says what was turned off. Nearly every take finds nothing to do, which costs it a small
+part of a second.
+
+- It is done to the stands' microphones, and to nothing else: no other input, no speaker. A stand on
+  "the default input" is left as it is, unless the computer has only one microphone, as for its level.
+- Never to a microphone a Power Reserve Test records from, or may, nor while a recording is read in
+  its place (`--file`).
+- It needs no administrator. Where Windows refuses, the reading goes on with the microphone as it is,
+  and the window says once to turn its Audio enhancements off by hand.
+- A computer that loses its power in that tenth of a second can come back with the microphone
+  switched off. The bridge switches it on again as it starts.
+
+`bench-bridge effects` shows what is on each stand's microphone, and what the bridge turned off.
+`bench-bridge effects back` puts all of that back as it was and leaves it so, and `bench-bridge
+effects off` turns it off again. Close the running bridge before either.
+
 ## When a recording breaks off
 
 A recording can end with an error in the middle: its microphone was pulled out or lost its power
@@ -481,8 +526,9 @@ for a moment, or Windows' own sound engine crashed. That engine (`audiodg.exe`) 
 microphone on the computer, so when it crashes every recording ends at once, those of the tests on
 the other stands too, and Windows starts it again by itself a moment later. On some computers it
 happens now and then as a program opens a microphone, whichever program that is. It has been seen
-where the sound maker's own add-on for microphones runs inside the engine; one of those crashes
-was in the add-on itself.
+where the sound maker's own add-on for microphones runs inside the engine, and it stopped once that
+add-on was taken off them, which the bridge does since 1.2.0 (see "The computer's own sound
+effects").
 
 Since 1.1.0 the bridge starts again what broke off:
 
@@ -554,6 +600,7 @@ leave the rate with none. 50 seconds is the least that gives one.
 | `bench-bridge clock` | Measure the microphone's clock (20 minutes, once) |
 | `bench-bridge stations [list\|add\|set\|check\|remove]` | This bench's stands and their microphones (see Stations above) |
 | `bench-bridge gain [status\|on\|off]` | Each stand's microphone as it stands now, its level and its automatic gain; and whether the bridge sets them as a take begins (it does unless switched off, see "Sound that clips") |
+| `bench-bridge effects [status\|off\|back]` | The sound effects this computer puts on each stand's microphone; and whether the bridge turns them off (it does unless they were put `back`, see "The computer's own sound effects") |
 | `bench-bridge status` | What this bench is set up for. `--check` also asks the server |
 | `bench-bridge timegrapher [PATH]` | Which Timegrapher this bench runs, and whether it can stop a Power Reserve Test early. With the full path to another `timegrapher.exe`, it checks that program and uses it from now on; the token and everything else are kept. Restart the bridge afterwards |
 | `bench-bridge --version` | The version, the copyright line and the licence notice |
@@ -569,7 +616,7 @@ Both are for trying the chain out with no microphone.
 
 | Where | What |
 |---|---|
-| `%APPDATA%\bench-bridge\settings.json` | The server's address, this bench's name, where Timegrapher is, the microphone, the check's length and position, and whether the bridge sets the stands' microphones |
+| `%APPDATA%\bench-bridge\settings.json` | The server's address, this bench's name, where Timegrapher is, the microphone, the check's length and position, and whether the bridge sets the stands' microphones and turns the sound effects on them off |
 | `%APPDATA%\bench-bridge\token.bin` | The token, encrypted with Windows' own per-user protection. A copy of the file is useless to another user or computer |
 | `%APPDATA%\bench-bridge\handed.json` | The Power Reserve Tests the server handed to this computer in the last 30 days, written the moment a claim's answer is read: the bridge never fails one of these itself |
 | `%APPDATA%\bench-bridge\runs_folders.json` | The folders this computer has kept runs in, so one it cannot see for a moment (a drive unplugged, a share offline) is "cannot tell", never "no tests here" |
@@ -579,6 +626,7 @@ Both are for trying the chain out with no microphone.
 | `%LOCALAPPDATA%\bench-bridge\refused\` | A reading the server will never accept, kept for a look |
 | `%LOCALAPPDATA%\bench-bridge\install_id` | This install's own id, sent with every call of `run`, so the server names as this computer's only the tests it took |
 | `%LOCALAPPDATA%\bench-bridge\levels.json` | For each microphone the bridge has turned down, the level it found it at and the one it left it at |
+| `%LOCALAPPDATA%\bench-bridge\effects.json` | For each microphone the bridge has turned sound effects off on, what was there: `bench-bridge effects back` puts it back |
 | `%LOCALAPPDATA%\bench-bridge\unsent_fails.json` | A Power Reserve run's failure the server has not been told of yet (a start that failed, a recorder that ended with no result), sent on every round until it is, also after a restart |
 | `%LOCALAPPDATA%\bench-bridge\bridge.log` | What the bridge did. Never the token |
 | `%LOCALAPPDATA%\bench-bridge\bridge.lock` | The lock that keeps one bridge at a time. Windows lets go of it when the bridge ends, however it ends |
@@ -638,7 +686,8 @@ all three places the bridge reads from, one side far quieter, no amplitude, and 
 is slow. Each must end at the rate the watch beats at, or ask for another listen.
 `tests/test_run.py` holds `run`, `tests/test_live.py` the live view, `tests/test_power_reserve.py`
 the Power Reserve Tests, `tests/test_first_read.py` what settles a test's beat rate,
-`tests/test_gain.py` the setting of the microphones,
+`tests/test_gain.py` the setting of the microphones, `tests/test_effects.py` the sound effects taken
+off them,
 `tests/test_breaks_off.py` what starts again by itself, `tests/test_microphones.py` what the server
 is told of the microphones and `tests/test_stand_in.py` the stand-in's own promises to the other
 tests. No test touches a real microphone, or this computer's log:

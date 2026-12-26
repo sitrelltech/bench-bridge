@@ -29,8 +29,8 @@ of a take under 40 (Setting).
 
 A take whose microphone needed nothing takes no longer than it ever did, and opens the
 microphone no more often than it did. That matters: on one computer Windows' own sound engine
-crashed at one opening in fifteen, whoever opened it, and that ends every recording on the
-computer, those of the tests on the other stands with it.
+crashed at one opening in sixteen, whoever opened it (engine.py), and that ends every recording on
+the computer, those of the tests on the other stands with it.
 
 A knock on the bench decides nothing: two seconds count as five pieces, by the middle one of
 them, and it can be in two at most. What lasts longer (a person still putting the watch on, a
@@ -40,8 +40,9 @@ where it was (finish).
 
 Nothing here stops a take for good or is raised: a microphone whose controls Windows will not
 show or change is recorded as it is. Nothing is changed after those first seconds, nor on a
-microphone a test records from, or may (cli._recorded_from). The default input is left alone,
-since it can be a headset as well as a stand's microphone.
+microphone a test records from, or may (cli._recorded_from). A stand on the default input has it left
+alone, since that can be a headset as well as the stand's microphone, unless the computer has no
+other (own, 1.2.0).
 
 Windows is asked by winmic.py, a program of its own.
 """
@@ -79,7 +80,7 @@ SILENT_DBFS = -200.0        # a piece with no sound in it at all
 LEAST_STEP_DB = 1.0         # less than this is no change: about one step of a microphone's level
 STARTS_S = 15.0             # how long a take may be in having any sound, on a busy computer
 WINDOWS_ANSWERS_S = 10.0    # Windows answers in a tenth of a second, or its driver is stuck
-HELD_S, HELD_TRIES = 0.1, 3         # levels.json is read again where another program holds it for an instant
+HELD_S, HELD_TRIES = 0.1, 3         # a file is read again where another program holds it for an instant (kept_in)
 
 # How a take's setting ended (Setting.how); "" while it goes on.
 LEFT_ALONE = "left alone"
@@ -127,6 +128,19 @@ def endpoint_of(device: str) -> str:
     """Windows' own id of a stand's microphone, or "" for one the bridge cannot name to it:
     the default input (no id), or an id that is not a Windows input's."""
     return device[len(WINDOWS_INPUT):] if device.startswith(WINDOWS_INPUT) else ""
+
+
+def own(device: str) -> str:
+    """The microphone of a stand on `device`, for what the bridge does to it itself (1.2.0): "" for one it cannot name
+    to Windows. A stand left on the default input ("") is on the only one there is, on a computer with just one: that
+    is then the one meant. With more of them it can be any, a headset among them."""
+    if device or (sys.platform != "win32" and not replaced()):
+        return device if endpoint_of(device) else ""
+    try:
+        only = _ask_windows("only").get("id")
+    except ControlError:
+        return ""
+    return WINDOWS_INPUT + only if only and isinstance(only, str) else ""
 
 
 def replaced() -> str:
@@ -238,10 +252,16 @@ def _levels_path() -> Path:
 
 def _levels() -> dict:
     """With _levels_kept held: on Windows a file that is just being replaced cannot be read, nor one
-    that is being read replaced. Raises OSError where it is there and cannot be read."""
+    that is being read replaced."""
+    return kept_in(_levels_path())
+
+
+def kept_in(path: Path) -> dict:
+    """What the bridge keeps in the file `path`: {} for none, or a damaged one. Raises OSError where it
+    is there and cannot be read."""
     for tries in range(1, HELD_TRIES + 1):
         try:
-            kept = json.loads(_levels_path().read_text("utf-8"))
+            kept = json.loads(path.read_text("utf-8"))
         except (FileNotFoundError, ValueError):
             break
         except OSError:

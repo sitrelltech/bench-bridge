@@ -1149,7 +1149,7 @@ class TestAPowerReserveTest(InATake, PowerReserveCase):
 
 class TestTheCommand(PowerReserveCase):
     def test_it_shows_each_stands_microphone_and_changes_nothing(self):
-        self.bench.microphones(mic_a={"automatic": True, "level_db": 8.0})
+        self.bench.microphones(mic_a={"automatic": True, "level_db": 8.0}, mic_c={})
         settings = config.load_settings()
         settings.stations = [{"key": "stand-1", "name": "Stand 1", "device": "", "position": "DU"},
                              {"key": "stand-2", "name": "Stand 2", "device": A, "position": "DU"},
@@ -1190,15 +1190,35 @@ class TestTheCommand(PowerReserveCase):
         with self.assertRaises(config.ConfigError):
             settings.check()
 
+    def test_the_default_input_is_the_stands_own_microphone_where_the_computer_has_no_other(self):
+        # 1.2.0: so a bench with one microphone, whose stand nobody gave it, has it set like any other.
+        self.bench.microphones(mic_a={"level_db": 14.0, "watch_dbfs": -4.0}, mic_b={"state": "missing"})
+        os.environ["FAKE_TG_PACE"] = "100"
+        self.assertIn("Stand 1 (the default input): level 14 dB (the bridge takes it down to -12 dB)",
+                      self.bench.run("gain")[1])
+        folder = self.bench.root / "a take"
+        self.assertEqual(cli._setting(config.load_settings(), "", folder, 80).device, A)
+        self.assertEqual(cli._setting(config.load_settings(), None, folder, 80).how, gain.LEFT_ALONE)     # a recording
+        for others in ({"mic_b": {"state": "ready"}}, {"mic_b": {"state": "missing"}, "mic_a": {"headset": True}}):
+            self.bench.microphones(**others)
+            self.assertEqual(cli._setting(config.load_settings(), "", folder, 80).how, gain.LEFT_ALONE, others)
+        with mock.patch.object(gain, "_ask_windows", side_effect=gain.ControlError("no answer")):
+            self.assertEqual(gain.own(""), "")
+
     @unittest.skipUnless(sys.platform == "win32", "only a microphone on Windows is set")
     def test_run_says_which_stand_it_cannot_set(self):
-        words = ("Stand 1 listens to the default input, which can be any microphone, so its level is left as it is. "
+        words = ("Stand 1 listens to the default input, which can be any microphone, so that is left as it is. "
                  "To have the bridge set it for each watch, give the stand its own: bench-bridge stations set stand-1")
         self.assertIn(words, self.bench.run("run", "--polls", "1")[1])
         self.bench.run("gain", "off")
+        self.assertIn(words, self.bench.run("run", "--polls", "1")[1])        # 1.2.0: its sound effects are, still
+        self.bench.run("effects", "back")
         self.assertNotIn(words, self.bench.run("run", "--polls", "1")[1])
         self.bench.run("gain", "on")
+        self.assertIn(words, self.bench.run("run", "--polls", "1")[1])
         self.bench.microphones(mic_a={})
+        self.assertNotIn(words, self.bench.run("run", "--polls", "1")[1])     # there is no other
+        self.bench.microphones(mic_b={})
         self.bench.run("stations", "set", "stand-1", "--device", A)
         self.assertNotIn("default input", self.bench.run("run", "--polls", "1")[1])
         settings = config.load_settings()                         # and it names the one it is

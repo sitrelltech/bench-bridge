@@ -254,7 +254,9 @@ class TestTrouble(MicrophonesCase):
         self.rounds(lambda: None, lambda: None)
         self.assertEqual(self.told(), [[row("stand-1", "unknown", None, None), row("stand-2", "unknown", None, None)]])
         self.assertEqual(len(self.asked), 3)
-        [said] = self.warnings()
+        effects = [said for said in self.warnings() if "sound effects" in said]
+        self.assertEqual(len(effects), 2)                      # 1.2.0: each stand's, before it is listened to
+        [said] = [said for said in self.warnings() if said not in effects]
         self.assertIn("Windows could not be asked how the microphones stand", said)
 
     def test_what_windows_said_before_does_not_stand_once_it_says_no_more(self):

@@ -85,6 +85,8 @@ class Settings:
     keep_run_days: int = KEEP_RUN_DAYS
     # 1.0.0: whether the bridge sets a stand's microphone as a take begins (gain.py; `bench-bridge gain`).
     adjust_gain: bool = True
+    # 1.2.0: whether it turns off the sound effects this computer puts on one (effects.py; `bench-bridge effects`).
+    effects_off: bool = True
 
     def check(self) -> "Settings":
         if not self.server:
@@ -95,6 +97,8 @@ class Settings:
             raise ConfigError(f"seconds must be {MIN_SECONDS} to {MAX_SECONDS}")
         if not isinstance(self.adjust_gain, bool):
             raise ConfigError("adjust_gain must be true or false (bench-bridge gain on, or off)")
+        if not isinstance(self.effects_off, bool):
+            raise ConfigError("effects_off must be true or false (bench-bridge effects off, or back)")
         check_stations(self.stations)
         return self
 

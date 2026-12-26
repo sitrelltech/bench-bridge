@@ -663,6 +663,7 @@ def main(argv) -> int:
         breaks_at = _breaks_off("FAKE_TG_BREAKS")
         endpoint = _on_microphone(args)
         if endpoint:
+            fake_winmic.opened(endpoint)
             if fake_winmic.microphones()[endpoint]["watch_dbfs"] is None:
                 scenario = "no_beat"
 

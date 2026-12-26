@@ -53,6 +53,9 @@ What it does:
     done in the first seconds of the take, and where it changed anything the take starts
     again. For a Power Reserve Test the take is its first read. `bench-bridge gain off` leaves
     the microphones as they are.
+  * What Windows and the computer's maker do to the sound of a stand's microphone, for calls, is
+    turned off before the microphone is opened (1.2.0, effects.py), whoever's it is. It is written
+    down, and `bench-bridge effects back` puts it back.
   * Sound that clipped all the same is said (0.9.9): the share of the beats, as Timegrapher
     gives it, in the bench's own window and with the reading, the live view, and a test's
     summaries and result. Where most of the beats clipped the window says where to look. The
@@ -81,7 +84,7 @@ later. `bench-bridge --version` prints the copyright line and the licence's
 short notice under the version.
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 # What `bench-bridge --version` prints under the version (0.9.2): the copyright line and
 # the short notice the GNU General Public License suggests for a program run in a

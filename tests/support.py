@@ -391,8 +391,9 @@ class Bench:
     @staticmethod
     def _forget_the_sound() -> None:
         """What the bridge knows of this computer's microphones and of its sound engine (1.1.0)."""
-        from bench_bridge import engine, microphones, runs
-        for kept in (engine._known, microphones._known, microphones._said, runs.start_again, runs._broken_off):
+        from bench_bridge import effects, engine, microphones, runs
+        for kept in (effects._said, effects._refused, engine._known, microphones._known, microphones._said,
+                     runs.start_again, runs._broken_off):
             kept.clear()
         engine._not_before = 0.0
         microphones.forget_told()
@@ -466,6 +467,13 @@ class Bench:
         """One of them as it stands now."""
         import fake_winmic
         return fake_winmic.microphones()["{" + name + "}"]
+
+    def opened(self) -> list:
+        """What was done to a made-up microphone's sound as each take of it began (1.2.0), the earliest first:
+        ("mic_a", [the names of what was on it])."""
+        path = Path(os.environ["FAKE_MICS"] + ".opened")
+        said = [json.loads(line) for line in path.read_text("utf-8").splitlines()] if path.is_file() else []
+        return [(endpoint.strip("{}"), on) for endpoint, on in said]
 
     def takes(self) -> list:
         folder = self.data / "takes"

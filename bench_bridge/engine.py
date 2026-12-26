@@ -9,7 +9,8 @@ program. When it crashes, every recording on the computer ends at once, whicheve
 is from and whoever makes it: Timegrapher stops with an error, a check of 80 seconds is lost, and
 a Power Reserve Test ends with no result. Windows starts the engine again by itself, and what is
 recorded from then on is whole. On one computer with such an addition it crashed at about one
-opening of a microphone in fifteen, and each recording ended within three seconds of it.
+opening of a microphone in sixteen, and each recording ended within three seconds of it. It no
+longer did once the addition was taken off the microphones, which effects.py does since 1.2.0.
 
 What broke off is started again by cli.py, whatever broke it off. This module knows whether it was
 the engine. Windows writes each crash of a program to its Application log, which any user of the
