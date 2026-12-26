@@ -535,17 +535,20 @@ bench computer's ran 11.9 ppm fast, and every corrected rate read 1.0 s/d low th
 Since 1.2.0 the bridge learns how fast it runs, with nobody doing anything. While `run` waits for
 work it reads the server's public health answer every 20 seconds, which says what time it is there,
 and sees over the hours how far this computer gets ahead of it, or falls behind. A server's clock is
-kept right by network time. After a little over three hours of that, in one day or over several, it
-is known to a fraction of a ppm, and from then on every corrected rate goes out with it added: a
-reading's, which says so ("this computer's own clock 11.9 ppm fast"), and each hour's of a finished
-Power Reserve Test. `bench-bridge status` says what is known.
+kept right by network time. After five hours of that, in one day or over several, it is known to a
+fraction of a ppm, and from then on every corrected rate goes out with it added: a reading's, which
+says so ("this computer's own clock 11.9 ppm fast"), and each hour's of a finished Power Reserve
+Test. `bench-bridge status` says what is known.
 
-- A rate Timegrapher could not correct for the microphone's clock is left as it is.
+- A rate Timegrapher could not correct for the microphone's clock is left as it is, an hour's too.
 - The live view, and a test's running figures and trend, stay on the microphone's own clock.
 - Until it is known, or where what was heard does not agree, rates go out as Timegrapher gave them.
 - The clock of the USB port is taken to be the computer's own, as it is where the port belongs to
-  the computer itself. A dock or an added card can have a USB controller with a clock of its own:
-  plug the microphones into the computer.
+  the computer itself. A dock or an added card can have a USB controller with a clock of its own, and
+  so can some of the ports of a desktop computer: plug the microphones into the computer, and into
+  another port where a reading says `clock_sources_disagree`. Timegrapher says that once
+  `bench-bridge clock` has measured the microphone and the two are more than 5 ppm apart. A
+  measurement made with another microphone in that port does it too: then measure again.
 - A correction typed into Timegrapher by hand is taken for one measured on this computer.
 - The server's health answer has to give its time, as `timestamp`. With one that does not, nothing
   is learned and nothing changes.

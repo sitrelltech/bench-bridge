@@ -50,30 +50,59 @@ class TestWhatItSays(unittest.TestCase):
         for ppm in (11.9, -38.0, 0.0):
             known = hostclock._work_out(heard(ppm))
             self.assertAlmostEqual(known["ppm"], ppm, 2)
-            self.assertAlmostEqual(known["hours"], 8.0, 2)
+            self.assertAlmostEqual(known["hours"], 49 / 6, 2)
             self.assertIs(known["steered"], False)
 
     def test_answers_that_take_their_time_do_not_move_it_far(self):
         rnd = random.Random(1)
-        for hours, off in ((3.2, 1.0), (8, 0.5), (24, 0.2)):
+        for hours, off in ((5, 0.7), (8, 0.5), (24, 0.2)):
             late = [0.03 + abs(rnd.gauss(0, 0.004)) + (0.2 if rnd.random() < 0.05 else 0) for _ in range(200)]
             self.assertAlmostEqual(hostclock._work_out(heard(hours=hours, late=late))["ppm"], 11.9, delta=off)
 
     def test_too_little_says_nothing(self):
         self.assertIsNone(self.ppm([]))
-        self.assertIsNone(self.ppm(heard(hours=2.8)))
-        self.assertEqual(self.ppm(heard(hours=3.1)), 11.9)
+        self.assertIsNone(self.ppm(heard(hours=4.7)))
+        self.assertEqual(self.ppm(heard(hours=4.9)), 11.9)
+
+    def test_only_time_in_which_the_server_was_heard_counts(self):
+        # A `run` closed in the evening and started again in the morning: the network is slower from half
+        # past nine on, and nothing longer than an hour is there to say that it was not the clock.
+        night = heard(hours=22)
+        for late in (0.0, 0.02, 0.04):
+            morning = [[at, ahead + (late if n > 3 else 0.0), of_day]
+                       for n, (at, ahead, of_day) in enumerate(night[121:129])]
+            self.assertIsNone(self.ppm(night[:1] + morning))
+            self.assertIsNone(self.ppm(night[:120:20] + morning))
+        # Pieces of forty minutes say nothing, however many: a few milliseconds are too much over so short a time.
+        pieces = [block for day in range(12)
+                  for block in heard(hours=0.7, from_s=60.0 + 500 * day, ago_h=24.0 * (20 - day))]
+        self.assertEqual((len(pieces), self.ppm(pieces)), (60, None))
 
     def test_the_hours_of_several_days_count_together_and_nothing_is_said_between_them(self):
         # Each time the computer starts, its counter starts from nothing.
         days = [heard(hours=2.0, from_s=60.0 + 500 * day, ago_h=24.0 * (5 - day)) for day in range(4)]
         self.assertIsNone(self.ppm(days[0]))
         self.assertEqual(self.ppm([block for day in days for block in day]), 11.9)
-        self.assertEqual(self.ppm(days[0] + days[3]), 11.9)
+        self.assertEqual(self.ppm(days[0] + days[2] + days[3]), 11.9)
 
     def test_a_computer_that_slept_or_a_server_whose_clock_was_set_spoils_nothing(self):
         slept = heard(hours=4) + [[at, ahead - 3600.0, of_day] for at, ahead, of_day in heard(hours=4, from_s=30000.0)]
         self.assertEqual(self.ppm(slept), 11.9)
+        in_the_middle = heard(hours=6)
+        for block in in_the_middle[18:]:
+            block[1] -= 3600.0
+        self.assertEqual(self.ppm(in_the_middle), 11.9)
+
+    def test_one_change_of_the_network_is_not_taken_for_the_clock(self):
+        for hours in (5, 6, 8, 24):
+            for late in (0.005, 0.015, 0.03, 0.1, 0.45):
+                for change in range(1, 6 * hours, 1 if hours < 24 else 5):
+                    blocks = heard(hours=hours)
+                    for block in blocks[change:]:
+                        block[1] += late
+                    known = hostclock._work_out(blocks)
+                    if known is not None or hours == 24:          # a day of it is always enough
+                        self.assertAlmostEqual(known["ppm"], 11.9, delta=0.1, msg=(hours, late, change))
 
     def test_what_is_not_of_one_mind_is_not_believed(self):
         rnd = random.Random(2)
@@ -177,9 +206,19 @@ class TestARate(ClockCase):
             hostclock.correct_hours(hours)
             self.assertEqual(json.dumps(hours), before)
 
+    def test_an_hour_timegrapher_could_not_correct_is_left_alone(self):
+        self.keeps(heard())
+        hours = [{"rate_s_per_day": 1.0, "caveats": caveats}
+                 for caveats in ([{"code": "breaks", "count": 1}, {"code": "clock_unknown"}],
+                                 [{"code": "breaks", "count": 1}], [], None, "clock_unknown", ["clock_unknown", None])]
+        hostclock.correct_hours(hours)
+        self.assertEqual(hours[0]["rate_s_per_day"], 1.0)
+        for hour in hours[1:]:
+            self.assertAlmostEqual(hour["rate_s_per_day"], 1.0 + ADDED, 2)
+
     def test_status_says_what_is_known(self):
         self.assertIn("  Clock        how fast this computer's runs is not known yet: `run` learns it from the server "
-                      "in 3 hours or more, and until then rates go as Timegrapher gives them\n",
+                      "in 5 hours or more, and until then rates go as Timegrapher gives them\n",
                       self.bench.run("status")[1])
         self.keeps(heard())
         self.assertIn("  Clock        this computer's runs 11.9 ppm fast, so +1.0 s/d is added to a corrected rate (to "
@@ -209,13 +248,14 @@ class TestHowItIsLearned(ClockCase):
             patched.start()
             self.addCleanup(patched.stop)
         self.answer = lambda: {"timestamp": (self.began + timedelta(seconds=self.true)).isoformat()}
+        self.back = lambda: 0.03 + abs(self.late.gauss(0, 0.005))
         self.client = backoffice.Client(self.server.url, support.TOKEN)
 
     def _health(self, *_):
         self.asked.append(self.true)
         self.true += 0.05                                         # there
         answer = self.answer()
-        self.true += 0.03 + abs(self.late.gauss(0, 0.005))        # and back
+        self.true += self.back()                                  # and back
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -227,19 +267,29 @@ class TestHowItIsLearned(ClockCase):
             self.true += every_s
 
     def test_it_is_known_after_a_few_hours_of_waiting_for_work(self):
-        self.goes_on(3)
+        self.goes_on(4.5)
         self.assertIsNone(hostclock.error_ppm(by_the_counter=True))
         self.goes_on(1)
         self.assertAlmostEqual(hostclock.error_ppm(by_the_counter=False), 11.9, delta=0.5)
         apart = [b - a for a, b in zip(self.asked, self.asked[1:])]
         self.assertTrue(20 <= min(apart) and max(apart) < 23, (min(apart), max(apart)))
         self.assertRegex(self.bench.log_text(), r"this computer's clock runs 1[12]\.\d ppm fast \(to 0\.\d ppm, from "
-                                                r"3\.\d hours\): \+1\.0\d s/d is added to a corrected rate")
+                                                r"5\.\d hours\): \+1\.0\d s/d is added to a corrected rate")
         # The next start goes on from there, and so does `read` meanwhile.
         kept = json.loads((self.bench.data / hostclock.FILE).read_text("utf-8"))
-        self.assertEqual((kept["computer"], len(kept["blocks"]) >= 22), (socket.gethostname(), True))
+        self.assertEqual((kept["computer"], len(kept["blocks"]) >= 31), (socket.gethostname(), True))
         hostclock.forget()
         self.assertAlmostEqual(hostclock.error_ppm(by_the_counter=False), 11.9, delta=0.5)
+
+    def test_of_each_ten_minutes_the_quickest_answer_counts(self):
+        # One of six comes straight back, and the others whenever they like.
+        self.back = lambda: 0.03 if self.late.random() < 1 / 6 else self.late.uniform(0.1, 0.9)
+        self.goes_on(8)
+        self.assertAlmostEqual(hostclock.error_ppm(by_the_counter=True), 11.9, delta=0.5)
+
+    def test_a_time_with_no_zone_is_the_worlds_and_not_this_computers(self):
+        self.assertEqual(hostclock._time("2026-07-01T12:00:00.25"), 1782907200.25)
+        self.assertEqual(hostclock._time("2026-07-01T08:00:00.25-04:00"), 1782907200.25)
 
     def test_no_more_than_a_day_is_kept(self):
         with mock.patch.object(config, "_write_atomic"):
@@ -262,7 +312,7 @@ class TestHowItIsLearned(ClockCase):
 
     def test_a_folder_that_cannot_be_written_to_costs_only_the_next_start(self):
         with mock.patch.object(config, "_write_atomic", side_effect=PermissionError(13, "in use")):
-            self.goes_on(4)
+            self.goes_on(6)
         self.assertAlmostEqual(hostclock.error_ppm(by_the_counter=True), 11.9, delta=0.5)
 
     def test_run_asks_while_it_waits_for_work_and_never_with_the_token(self):

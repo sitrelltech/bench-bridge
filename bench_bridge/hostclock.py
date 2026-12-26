@@ -15,9 +15,16 @@ that answer every 20 seconds while it waits for work and sees how far this compu
 An answer takes a while to come back and is never early, so of each ten minutes the one that came
 back quickest counts, and how those move over the hours is how fast the clock here runs.
 
+The network can change in the middle, and every answer takes longer from then on. That looks like a
+clock, and is the reason for the five hours it takes: with so many, one change lies between less than
+half of what is compared, wherever it comes, and does not move the middle of it. Only time in which
+the server was heard counts: an hour of it after a night of nothing is an hour.
+
 What is timed is the computer's counter, which nobody sets or steers, and not the time of day. The
 USB lines run with the counter where the microphone is plugged into the computer itself: they were
-within 0.2 ppm of each other on the one computer where that was looked at.
+within 0.2 ppm of each other on the one computer where that was looked at. A port with a clock of its
+own shows only beside another measure of the microphone, and Timegrapher then says so itself
+(`clock_sources_disagree`).
 
 The ten minutes are kept on this computer (clock.json in the data folder), so that a computer that
 is on for part of the day learns over several, and a rate is corrected from the bridge's next start
@@ -42,9 +49,9 @@ S_PER_DAY = 0.0864          # what one ppm is to a rate
 LOOK_S, LATER_S = 20.0, 600.0       # how often the server is asked, and after it did not say
 BLOCK_S = 600.0             # of each ten minutes the answer that came back quickest counts,
 LEAST_LOOKS = 10            # where there were so many: of a few, the quickest may be a slow one
-NEAR_S, FAR_S = 3000.0, 14400.0     # two of them say something where they lie so far apart: nearer, a few
-#                                     milliseconds are too many ppm; further, one jump between them spoils too many
-LEAST_S = 10800.0           # it is known from three hours on,
+NEAR_S, FAR_S = 3000.0, 7200.0      # two of them say something where they lie so far apart: nearer, a few
+#                                     milliseconds are too many ppm; further, one change lies between too many
+LEAST_S = 18000.0           # it is known from five hours of such on,
 SURE_PPM = 1.5              # where the middle half of what they say lies within so much of its middle
 KEEP = 144                  # a day of listening
 KEPT_S = 90 * 86400.0       # and none older than this
@@ -102,12 +109,19 @@ def correct_reading(payload: dict) -> None:
 
 def correct_hours(hours) -> None:
     """Put the hours of a finished Power Reserve Test, as Timegrapher gave them, on true time. It
-    corrects them by the USB lines or by the take's clock log, and does not say which."""
+    corrects them by the USB lines or by the take's clock log, and does not say which. An hour it had
+    neither for says so, and stays on the microphone's clock."""
     ppm = error_ppm(by_the_counter=False)
     for hour in hours if ppm is not None and isinstance(hours, list) else []:
         rate = hour.get("rate_s_per_day") if isinstance(hour, dict) else None
-        if isinstance(rate, (int, float)) and not isinstance(rate, bool):
+        if isinstance(rate, (int, float)) and not isinstance(rate, bool) and not _uncorrected(hour):
             hour["rate_s_per_day"] = rate + ppm * S_PER_DAY
+
+
+def _uncorrected(hour: dict) -> bool:
+    caveats = hour.get("caveats")
+    return isinstance(caveats, list) and any(isinstance(caveat, dict) and caveat.get("code") == "clock_unknown"
+                                             for caveat in caveats)
 
 
 def words() -> str:
@@ -236,15 +250,15 @@ def _work_out(blocks: list) -> dict | None:
         if stretches[-1] and _jumped(stretches[-1][-1], block):
             stretches.append([])
         stretches[-1].append(block)
-    spent = sum(s[-1][0] - s[0][0] for s in stretches if s)
-    say = [(b[1] - a[1]) / (b[0] - a[0]) * 1e6
-           for s in stretches for i, a in enumerate(s) for b in s[i + 1:] if NEAR_S <= b[0] - a[0] <= FAR_S]
-    if spent < LEAST_S or len(say) < 4:
+    pairs = [(a, b) for s in stretches for i, a in enumerate(s) for b in s[i + 1:]
+             if NEAR_S <= b[0] - a[0] <= FAR_S]
+    heard = BLOCK_S * len({id(block) for pair in pairs for block in pair})
+    if heard < LEAST_S:
         return None
-    low, ppm, high = statistics.quantiles(say, n=4)
+    low, ppm, high = statistics.quantiles([(b[1] - a[1]) / (b[0] - a[0]) * 1e6 for a, b in pairs], n=4)
     within = (high - low) / 2
     if within > SURE_PPM or abs(ppm) > MOST_PPM:
         return None
     # Against its neighbour, so that a time of day set in between spoils one of them and not half.
     of_day = statistics.median((b[2] - a[2]) / (b[0] - a[0]) * 1e6 for s in stretches for a, b in zip(s, s[1:]))
-    return {"ppm": ppm, "within": within, "hours": spent / 3600, "steered": abs(of_day) > STEERED_PPM}
+    return {"ppm": ppm, "within": within, "hours": heard / 3600, "steered": abs(of_day) > STEERED_PPM}
