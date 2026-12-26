@@ -226,8 +226,11 @@ class TestTheOtherWaysItIsOpened(EffectsCase):
     def test_the_default_input_only_where_it_can_be_no_other(self):
         self.stands("")
         for others, taken_off in (({"mic_b": {}}, False), ({"mic_b": {"state": "disabled"}}, True),
-                                  ({"mic_a": {"headset": True}}, False)):
+                                  ({"mic_b": {"built_in": True}}, True), ({"mic_b": {"headset": True}}, True),
+                                  ({"mic_b": {"built_in": True, "default": True}}, False),
+                                  ({"mic_a": {"headset": True}}, False), ({"mic_a": {"built_in": True}}, False)):
             Path(os.environ["FAKE_MICS"]).unlink()
+            effects._said.clear()                                 # each is a program of its own, which has said nothing
             self.has(effects=ATTACHED)
             self.bench.microphones(**others)
             text = self.reads()
@@ -264,6 +267,14 @@ class TestTheCommand(EffectsCase):
         self.reads()
         self.assertIn("Stand 1 (USB Audio Device): none on (the bridge turned off A maker's add-on, Another of theirs, "
                       "Audio enhancements)\n", self.bench.run("effects")[1])
+
+    def test_a_name_in_letters_the_window_has_not_stops_nothing(self):
+        self.has(effects={"13": [ONE]}, called={ONE: "\u97f3\u6548"})
+        done = subprocess.run([sys.executable, "-m", "bench_bridge", "effects"], cwd=Path(cli.__file__).parents[1],
+                              env={**os.environ, "PYTHONIOENCODING": "cp1252"}, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn(b"Stand 1 (USB Audio Device): on: ??, Audio enhancements", done.stdout)
 
     def test_back_puts_them_back_as_they_were_and_leaves_them(self):
         self.reads()
@@ -348,6 +359,29 @@ class _Made(winmic._Settings):
         self.is_on = on
 
 
+class _Inputs:
+    """Windows, with these inputs ready: each its name, what it is plugged into and its kind."""
+
+    def __init__(self, ready, default):
+        self.ready, self.default = ready, default
+
+    def make(self, index, _types, *args):
+        if (index, args) == (3, (1, 1)):                          # the list of those that record and are ready
+            return mock.Mock(value=lambda _index, _kind: len(self.ready),
+                             make=lambda _index, _types, at: _Input(*self.ready[at]))
+        if (index, args) == (4, (1, 0)) and self.default:         # the default one, to a program that records
+            return _Input(*self.default)
+        raise OSError("not found")
+
+
+class _Input:
+    def __init__(self, name, plugged_into, kind):
+        self.name, self.settings = name, {winmic._BUS[1]: plugged_into, winmic._KIND[1]: kind}
+
+    def value(self, _index, _kind):
+        return self.name
+
+
 class TestWhatWindowsIsAsked(unittest.TestCase):
     def setUp(self):
         for patched in (mock.patch.object(winmic, "_called", lambda program: CALLED.get(program, program)),
@@ -374,7 +408,8 @@ class TestWhatWindowsIsAsked(unittest.TestCase):
         made = _Made(ATTACHED)
         made.is_on = False                                        # a person switched it off: it stays off
         made.change(dict.fromkeys(ATTACHED), False)
-        self.assertEqual((made.done, made.is_on), ([("enhancements", 1, False), (13, None, False), (15, None, False)], False))
+        self.assertEqual((made.done, made.is_on),
+                         ([("enhancements", 1, False), (13, None, False), (15, None, False)], False))
 
     def test_it_comes_on_whatever_is_refused_and_is_asked_again_until_it_does(self):
         made = _Made(ATTACHED)
@@ -397,6 +432,19 @@ class TestWhatWindowsIsAsked(unittest.TestCase):
         self.assertEqual(made.stand()["effects"], {"5": ONE, "13": [ONE, TWO, none]})
         self.assertEqual(made.stand()["names"], ["A maker's add-on", "Another of theirs"])
 
+    def test_the_default_input_is_a_stands_where_it_is_the_only_one_on_usb_and_no_headset(self):
+        stick, other, headset, inside = ("stick", "USB", 4), ("other", "USB", 4), ("headset", "USB", 5), \
+            ("inside", "HDAUDIO", 4)
+        for ready, default, only in (([stick], stick, "stick"), ([inside, stick, headset], stick, "stick"),
+                                     ([inside, stick], inside, None), ([headset, stick], headset, None),
+                                     ([stick, other], stick, None), ([headset], headset, None),
+                                     ([inside], inside, None), ([("unknown", None, 4)], ("unknown", None, 4), None),
+                                     ([], None, None)):
+            windows = _Inputs(ready, default)
+            with mock.patch.object(winmic, "_windows", lambda: windows), \
+                    mock.patch.object(winmic, "_setting_of", lambda one, _group, number: one.settings[number]):
+                self.assertEqual(winmic._only(), {"id": only}, (ready, default))
+
 
 class TestTheProgramThatAsksWindows(unittest.TestCase):
     """winmic.py itself, given only a microphone that cannot be there."""
@@ -408,6 +456,20 @@ class TestTheProgramThatAsksWindows(unittest.TestCase):
                               capture_output=True, timeout=60)
         self.assertEqual(done.stderr, b"")
         return done.returncode, json.loads(done.stdout)
+
+    def test_a_program_goes_by_the_name_its_maker_gave_it(self):
+        def value(path, name):
+            if (path, name) not in named:
+                raise FileNotFoundError(path)
+            return named[path, name], 1
+
+        registry = mock.Mock(KEY_READ=1, KEY_WOW64_64KEY=2, QueryValueEx=value,
+                             OpenKey=lambda _hive, path, *_how: contextlib.nullcontext(path.split("\\")[-2]))
+        audio, all_of_them = ("AudioProcessingObjects", "FriendlyName"), ("CLSID", "")
+        with mock.patch.dict(sys.modules, winreg=registry):
+            for named, called in (({audio: "A maker's ", all_of_them: "x"}, "A maker's"), ({all_of_them: "x"}, "x"),
+                                  ({audio: "@maker.dll,-5", all_of_them: "x"}, "x"), ({audio: " "}, ONE), ({}, ONE)):
+                self.assertEqual(winmic._called(ONE), called)
 
     @unittest.skipUnless(sys.platform == "win32", "only Windows has any")
     def test_one_that_is_not_there_has_none_on_it_and_none_can_be_taken_off(self):

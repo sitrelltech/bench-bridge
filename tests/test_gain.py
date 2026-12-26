@@ -1199,7 +1199,8 @@ class TestTheCommand(PowerReserveCase):
         folder = self.bench.root / "a take"
         self.assertEqual(cli._setting(config.load_settings(), "", folder, 80).device, A)
         self.assertEqual(cli._setting(config.load_settings(), None, folder, 80).how, gain.LEFT_ALONE)     # a recording
-        for others in ({"mic_b": {"state": "ready"}}, {"mic_b": {"state": "missing"}, "mic_a": {"headset": True}}):
+        for others in ({"mic_b": {"state": "ready"}}, {"mic_b": {"state": "missing"}, "mic_a": {"headset": True}},
+                       {"mic_a": {"headset": False, "built_in": True}}):       # the stand's is unplugged
             self.bench.microphones(**others)
             self.assertEqual(cli._setting(config.load_settings(), "", folder, 80).how, gain.LEFT_ALONE, others)
         with mock.patch.object(gain, "_ask_windows", side_effect=gain.ControlError("no answer")):

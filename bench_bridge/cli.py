@@ -2587,6 +2587,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):       # 1.2.0: a name in letters this window has not stops nothing
+            stream.reconfigure(errors="replace")
     args = build_parser().parse_args(argv)
     _start_log()
     try:

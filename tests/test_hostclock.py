@@ -13,8 +13,8 @@ none of them asks what time it really is but for the date.
 
 import json
 import os
-import platform
 import random
+import socket
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -98,7 +98,7 @@ class ClockCase(PowerReserveCase):
         """What this computer has written down so far."""
         self.bench.data.mkdir(parents=True, exist_ok=True)
         (self.bench.data / hostclock.FILE).write_text(json.dumps(
-            {"computer": computer or platform.node(), "blocks": blocks}), encoding="utf-8")
+            {"computer": computer or socket.gethostname(), "blocks": blocks}), encoding="utf-8")
         hostclock.forget()
 
 
@@ -237,7 +237,7 @@ class TestHowItIsLearned(ClockCase):
                                                 r"3\.\d hours\): \+1\.0\d s/d is added to a corrected rate")
         # The next start goes on from there, and so does `read` meanwhile.
         kept = json.loads((self.bench.data / hostclock.FILE).read_text("utf-8"))
-        self.assertEqual((kept["computer"], len(kept["blocks"]) >= 22), (platform.node(), True))
+        self.assertEqual((kept["computer"], len(kept["blocks"]) >= 22), (socket.gethostname(), True))
         hostclock.forget()
         self.assertAlmostEqual(hostclock.error_ppm(by_the_counter=False), 11.9, delta=0.5)
 

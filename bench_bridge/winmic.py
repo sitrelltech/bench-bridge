@@ -10,7 +10,7 @@ gain.py and effects.py run this file as a program of its own and read the one JS
     python -I winmic.py automatic-off ID     turn its automatic gain off
     python -I winmic.py level ID DB          set its level, in dB
     python -I winmic.py look ID [ID ...]     how each of them stands, changing nothing (1.1.0)
-    python -I winmic.py only                 the ID of the one this computer has, if it has one only (1.2.0)
+    python -I winmic.py only                 the ID of the default input, if a stand can be on no other (1.2.0)
     python -I winmic.py effects ID           what is done to its sound, changing nothing (1.2.0)
     python -I winmic.py effects-off ID       have nothing done to it
     python -I winmic.py effects-back ID WAS  as it was, WAS being what `effects` printed of it then
@@ -21,7 +21,7 @@ done, {"automatic", "level_db", "lowest_db", "highest_db", "step_db", "hardware"
 the microphone has not as null; or {"error": "..."} with exit code 1. `look` prints
 {"microphones": [...]}, one for each ID in their order: its "state" (ready, missing, disabled or
 unknown) and, of one that is ready, its controls, where Windows shows them. `only` prints {"id"}, null
-where there is none, or more than one, or that one is a headset. The last four print
+unless the default input is the one microphone on USB that is no headset. The last four print
 {"state", "enhancements", "effects", "names"} as they stand once it is done: whether Windows'
 "Audio enhancements" are on for it, the programs attached to its sound (by the number of the setting
 each is in: _EFFECTS), and what their makers call them.
@@ -89,7 +89,8 @@ _POLICY = _guid("870af99c-171d-4f9e-af0d-e63df40c2bc9")          # what the Soun
 _I_POLICY = _guid("f8679f50-850a-41cf-9c72-430f290290c8")
 # IPolicyConfig: GetPropertyValue 11, SetPropertyValue 12, SetEndpointVisibility 14
 # IMMDeviceEnumerator hands out an IMMDevice: Activate 3, OpenPropertyStore 4 (its settings to read, an
-# IPropertyStore: GetValue 5), GetId 5, GetState 6; and a list of them, EnumAudioEndpoints 3 (GetCount 3, Item 4).
+# IPropertyStore: GetValue 5), GetId 5, GetState 6; a list of them, EnumAudioEndpoints 3 (GetCount 3, Item 4); and
+# the default one, GetDefaultAudioEndpoint 4.
 # What it answers there, and what the enumerator does to an ID Windows does not know (ERROR_NOT_FOUND). Unplugged is
 # a socket on the computer with nothing in it.
 _STATES = {1: "ready", 2: "disabled", 4: "missing", 8: "missing"}      # active, disabled, not present, unplugged
@@ -226,12 +227,16 @@ def _look(windows: _Object, endpoint: str) -> dict:
 
 
 def _only() -> dict:
-    found = _windows().make(3, (ctypes.c_int, ctypes.c_uint), 1, 1)             # what records, and is ready
-    if found.value(3, ctypes.c_uint) != 1:
+    windows, stands = _windows(), []
+    found = windows.make(3, (ctypes.c_int, ctypes.c_uint), 1, 1)                # what records, and is ready
+    for at in range(found.value(3, ctypes.c_uint)):
+        microphone = found.make(4, (ctypes.c_uint,), at)
+        if _setting_of(microphone, *_BUS) == "USB" and _setting_of(microphone, *_KIND) not in _FOR_CALLS:
+            stands.append(microphone.value(5, ctypes.c_wchar_p))
+    if len(stands) != 1:
         return {"id": None}
-    microphone, name = found.make(4, (ctypes.c_uint,), 0), ctypes.c_wchar_p()
-    microphone.call(5, (ctypes.POINTER(ctypes.c_wchar_p),), ctypes.byref(name))
-    return {"id": None if _setting_of(microphone, *_KIND) in _FOR_CALLS else name.value}
+    default = windows.make(4, (ctypes.c_int, ctypes.c_int), 1, 0).value(5, ctypes.c_wchar_p)    # Timegrapher's too
+    return {"id": default if default == stands[0] else None}
 
 
 _CONTROLS = ("read", "automatic-off", "level")
@@ -257,6 +262,7 @@ _ATTACHED = _guid("d04e05a6-594b-4fb6-a80d-01af5eed7d1d")
 _EFFECTS = (1, 2, *range(5, 21))         # the places; the group's other numbers say how the programs are shown
 _ENHANCEMENTS = (_guid("1da5d803-d492-4edd-8c23-e0c0ffee7f0e"), 5)      # "Audio enhancements": 1 is off, all else on
 _NAME = (_guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 14)             # the microphone's own name
+_BUS = (_guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 24)              # what it is plugged into
 _KIND = (_guid("1da5d803-d492-4edd-8c23-e0c0ffee7f0e"), 0)              # what kind of thing it is
 _FOR_CALLS = (3, 5, 6)                                                  # headphones, a headset, a handset
 _NUMBER, _TEXT, _TEXTS = 19, 31, 0x101F                                 # VT_UI4, VT_LPWSTR, a VT_VECTOR of those
@@ -417,7 +423,7 @@ def _called(program: str) -> str:
                 said = winreg.QueryValueEx(key, name)[0]
         except OSError:
             continue
-        if isinstance(said, str) and said.strip():
+        if isinstance(said, str) and said.strip() and not said.startswith("@"):      # that says where a name is
             return said.strip()
     return program
 

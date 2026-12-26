@@ -41,8 +41,8 @@ where it was (finish).
 Nothing here stops a take for good or is raised: a microphone whose controls Windows will not
 show or change is recorded as it is. Nothing is changed after those first seconds, nor on a
 microphone a test records from, or may (cli._recorded_from). A stand on the default input has it left
-alone, since that can be a headset as well as the stand's microphone, unless the computer has no
-other (own, 1.2.0).
+alone, since that can be a headset as well as the stand's microphone, unless it can be no other (own,
+1.2.0).
 
 Windows is asked by winmic.py, a program of its own.
 """
@@ -132,8 +132,9 @@ def endpoint_of(device: str) -> str:
 
 def own(device: str) -> str:
     """The microphone of a stand on `device`, for what the bridge does to it itself (1.2.0): "" for one it cannot name
-    to Windows. A stand left on the default input ("") is on the only one there is, on a computer with just one: that
-    is then the one meant. With more of them it can be any, a headset among them."""
+    to Windows. A stand left on the default input ("") is on that one where it can be no other: where the default input
+    is the only microphone on USB, and no headset. The computer's own is no stand's: it is what is left when the
+    stand's is unplugged."""
     if device or (sys.platform != "win32" and not replaced()):
         return device if endpoint_of(device) else ""
     try:

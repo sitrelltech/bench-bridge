@@ -17,7 +17,9 @@ read it afresh each time, so a take's sound follows a level the moment it is set
     hangs_s         its driver answers only after so many seconds
     state           what `look` says of it (ready unless given)
     no_controls     `look` finds none
-    headset         it is one, so it is never the `only` microphone
+    headset         it is one, so it is no stand's, and never what `only` gives
+    built_in        it is the computer's own, and no stand's either
+    default         it is the default input (the first that is ready, unless one says so)
     enhancements    Windows' "Audio enhancements" are on for it (off unless given)
     effects         the programs attached to its sound, as winmic.py gives them (none unless given)
     called          their names, by class id
@@ -101,7 +103,9 @@ def answer(argv) -> dict | None:
         return {"microphones": [_look(found.get(each)) for each in argv[1:]]}
     if what == "only":
         ready = [name for name, one in found.items() if one.get("state", "ready") == "ready"]
-        return {"id": ready[0] if len(ready) == 1 and not found[ready[0]].get("headset") else None}
+        default = next((name for name in ready if found[name].get("default")), "".join(ready[:1]))
+        stands = [name for name in ready if not found[name].get("headset") and not found[name].get("built_in")]
+        return {"id": default if stands == [default] else None}
     microphone = found.get(endpoint)
     if microphone is None:
         return {"state": "missing", "enhancements": False, "effects": {}, "names": []} if what == "effects" \

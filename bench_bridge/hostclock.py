@@ -28,7 +28,7 @@ Where it is not known, or what was heard is not of one mind, a rate goes as Time
 import json
 import logging
 import math
-import platform
+import socket
 import statistics
 import time
 from datetime import datetime, timezone
@@ -184,7 +184,7 @@ def _add(block: list) -> None:
         _log_it()
     try:
         config._write_atomic(config.data_dir() / FILE, json.dumps(
-            {"computer": platform.node(), "blocks": _blocks}).encode("utf-8"))
+            {"computer": socket.gethostname(), "blocks": _blocks}).encode("utf-8"))
     except OSError as exc:
         log.warning("what was learned of this computer's clock could not be kept (%s)", exc)
 
@@ -216,7 +216,8 @@ def _kept() -> list:
     try:
         raw = json.loads((config.data_dir() / FILE).read_text(encoding="utf-8"))
         blocks = [[float(figure) for figure in block] for block in raw["blocks"]]
-        if raw["computer"] != platform.node() or not all(len(b) == 3 and all(map(math.isfinite, b)) for b in blocks):
+        if raw["computer"] != socket.gethostname() or not all(len(b) == 3 and all(map(math.isfinite, b))
+                                                              for b in blocks):
             return []
     except (OSError, ValueError, KeyError, TypeError):
         return []

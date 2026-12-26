@@ -29,8 +29,8 @@ starts or the microphone is plugged in. Where nothing is done to the sound, whic
 time, this costs a twentieth of a second (on that computer).
 
 Nothing is changed on a microphone a test records from, or may (cli._recorded_from), nor on the
-default input, which can be a headset as well as a stand's microphone, unless the computer has no
-other (gain.own). Nothing is raised: a microphone Windows will not have changed is recorded as it is,
+default input, which can be a headset as well as a stand's microphone, unless it can be no other
+(gain.own). Nothing is raised: a microphone Windows will not have changed is recorded as it is,
 and that is said, once.
 """
 

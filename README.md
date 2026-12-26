@@ -444,8 +444,9 @@ microphone is opened once. After three times the next take stands, whatever it s
   same slider. Set by hand, the level is where the bridge finds it from then on.
 - A stand on "the default input" is left as it is, since that can be a headset as well as the
   stand's microphone; `run` says so when it starts. Give the stand its own microphone
-  (`bench-bridge stations set`) and it is set like the others. Since 1.2.0 it is set where the
-  computer has only one microphone, and that is no headset: there is no other it could be.
+  (`bench-bridge stations set`) and it is set like the others. Since 1.2.0 it is set all the same
+  where that can be no other microphone: where the default input is the only one plugged into USB,
+  and no headset. A microphone built into the computer makes no difference.
 - No microphone is touched while a Power Reserve Test records from it, or may: a test on a stand
   that is on "the default input" can be on any of them, so while it records none is set. The same
   goes for a test this computer has and cannot read, until nothing was written in its folder for
@@ -510,7 +511,7 @@ The window says what was turned off. Nearly every take finds nothing to do, whic
 part of a second.
 
 - It is done to the stands' microphones, and to nothing else: no other input, no speaker. A stand on
-  "the default input" is left as it is, unless the computer has only one microphone, as for its level.
+  "the default input" is left as it is, unless there is no other it could be, as for its level.
 - Never to a microphone a Power Reserve Test records from, or may, nor while a recording is read in
   its place (`--file`).
 - It needs no administrator. Where Windows refuses, the reading goes on with the microphone as it is,
@@ -534,10 +535,10 @@ bench computer's ran 11.9 ppm fast, and every corrected rate read 1.0 s/d low th
 Since 1.2.0 the bridge learns how fast it runs, with nobody doing anything. While `run` waits for
 work it reads the server's public health answer every 20 seconds, which says what time it is there,
 and sees over the hours how far this computer gets ahead of it, or falls behind. A server's clock is
-kept right by network time. After three hours of that, in one day or over several, it is known to a
-fraction of a ppm, and from then on every corrected rate goes out with it added: a reading's, which
-says so ("this computer's own clock 11.9 ppm fast"), and each hour's of a finished Power Reserve
-Test. `bench-bridge status` says what is known.
+kept right by network time. After a little over three hours of that, in one day or over several, it
+is known to a fraction of a ppm, and from then on every corrected rate goes out with it added: a
+reading's, which says so ("this computer's own clock 11.9 ppm fast"), and each hour's of a finished
+Power Reserve Test. `bench-bridge status` says what is known.
 
 - A rate Timegrapher could not correct for the microphone's clock is left as it is.
 - The live view, and a test's running figures and trend, stay on the microphone's own clock.
