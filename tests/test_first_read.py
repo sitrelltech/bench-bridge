@@ -410,16 +410,21 @@ class TestTheBestOfOneSound(unittest.TestCase):
         can be cut."""
         can_cut, answers, reads = answers is not None, list(answers or []), []
 
+        def in_time(timeout):
+            # To a millionth: on a computer that was switched on a few minutes ago (now + 300) - now can
+            # come to 300.00000000000006.
+            self.assertTrue(180 < round(timeout, 6) <= 300, timeout)
+
         def excerpt(_cmd, sound, out, *, from_s, timeout):
             if not can_cut:
                 raise timegrapher.TimegrapherError("unrecognized subcommand", "timegrapher_failed")
             self.assertEqual(sound, "the take")
-            self.assertTrue(180 < timeout <= 300)
+            in_time(timeout)
             return from_s
 
         def record(_cmd, folder, *, position, seconds, audio_file, bph, lift, quiet, timeout, behind):
             self.assertEqual((position, seconds, lift, quiet, behind), ("DU", 45, 38.0, True, True))
-            self.assertTrue(180 < timeout <= 300)
+            in_time(timeout)
             reads.append((bph, audio_file))
             answer = answers.pop(0)
             if isinstance(answer, Exception):

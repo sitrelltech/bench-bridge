@@ -420,7 +420,9 @@ def _power_reserve(folder: Path, args, scenario: str) -> int:
     shown = scenario if scenario in ("gaps", "wrong_rate") else "ok"
     length = float(os.environ.get("FAKE_TG_PR_S", "1"))
     started, last, stopped = time.monotonic(), -10.0, False
-    while time.monotonic() - started < length:
+    # One that is to break off on the way does, even where a busy computer held it up past its length.
+    breaks = breaks_at is not None and breaks_at < length * 100.0
+    while breaks or time.monotonic() - started < length:
         recorded = (time.monotonic() - started) * 100.0
         if stop_file is not None and Path(stop_file).exists():
             sys.stderr.write(f"stopped: {stop_file} appeared\n")
