@@ -50,8 +50,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import (CONTRACT, LICENCE_NOTICE, __version__, backoffice, config, effects, engine, gain, live, lock,
-               microphones, outbox, reading, runs, timegrapher)
+from . import (CONTRACT, LICENCE_NOTICE, __version__, backoffice, config, effects, engine, gain, hostclock, live,
+               lock, microphones, outbox, reading, runs, timegrapher)
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_KEPT = 0, 1, 2, 3
 log = logging.getLogger("bench_bridge")
@@ -327,6 +327,8 @@ def _measure(settings: config.Settings, cmd: list, folder: Path, *, position: st
             timegrapher.clear(folder)
         report = timegrapher.session(cmd, folder, watch=watch)
         payload = reading.from_timegrapher({}, report, position=position, seconds=seconds, **ids)
+        if not audio_file:                   # 1.2.0; a recording was not timed by this computer
+            hostclock.correct_reading(payload)
         heard = payload["watch_heard"]
         return payload
     finally:
@@ -1784,6 +1786,7 @@ def _rounds(client: backoffice.Client, settings: config.Settings, cmd: list, *, 
             continue             # ask again at once: the next request may be waiting
         if takes_runs:           # the server has this bench's stations
             microphones.tell(client, settings)
+        hostclock.look(client)
         _pause(wait)
     return EXIT_OK
 
@@ -2048,6 +2051,7 @@ def cmd_status(args) -> int:
     say(f"  Each check   {settings.seconds} seconds, {settings.position}")
     say(f"  Gain         {GAIN_WORDS[settings.adjust_gain]}")
     say(f"  Effects      {EFFECTS_WORDS[settings.effects_off]}")
+    say(f"  Clock        {hostclock.words()}")
     say(f"  Token        {'saved' if config.token_path().is_file() else 'NOT saved: run setup'}")
     say(f"  Waiting      {len(outbox.waiting())} reading(s) not yet accepted by the server")
     stations = ", ".join(f"{s['name']} ({s['position']}, {s.get('device') or 'default input'})"

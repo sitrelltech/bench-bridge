@@ -136,7 +136,7 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, engine, live, timegrapher, trend
+from . import config, engine, hostclock, live, timegrapher, trend
 from .reading import _dig, clipped_share, clipped_share_of_take, number, software_text
 
 log = logging.getLogger("bench_bridge")       # the bridge's one log (cli.py sets it up)
@@ -1514,6 +1514,8 @@ def result(run: Run) -> dict:
     reserve = document.get("power_reserve") if isinstance(document, dict) else None
     if not isinstance(reserve, dict) or reserve.get("schema") != RESULT_SCHEMA:
         raise NoResult("the recorder's document holds no power reserve run")
+    if not run.audio_file:                   # 1.2.0; a recording was not timed by this computer
+        hostclock.correct_hours(reserve.get("hours"))
     hours = _in_order([h for h in (_hour(raw) for raw in reserve.get("hours") or []) if h is not None])
     seconds = (0.0, RUN_MAX_S)
     pauses = [{"from_s": _within(p.get("from_s"), seconds), "to_s": _within(p.get("to_s"), seconds)}

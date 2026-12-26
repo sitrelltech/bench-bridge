@@ -39,7 +39,8 @@ and, to a server whose hello says "microphones": true (bridge 1.1.0):
 (a run is handed over by the same claim, which then says "runs": true, and a run
 that cannot start or ends with no result is reported by the same fail)
 
-and the server's public health answer, used to refuse the wrong copy:
+and the server's public health answer, used to refuse the wrong copy, and (1.2.0) for the
+time it gives, by which hostclock.py learns how fast this computer's clock runs:
 
     GET  /api/health
 """
@@ -156,7 +157,8 @@ class Client:
     # ─── the calls ───
 
     def health(self) -> dict:
-        """The server's public health answer: which copy this is. No token is sent."""
+        """The server's public health answer: which copy this is, and what time it is there. No token
+        is sent."""
         return self._call("GET", "/api/health", token=False)
 
     def hello(self) -> dict:

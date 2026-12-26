@@ -56,6 +56,9 @@ What it does:
   * What Windows and the computer's maker do to the sound of a stand's microphone, for calls, is
     turned off before the microphone is opened (1.2.0, effects.py), whoever's it is. It is written
     down, and `bench-bridge effects back` puts it back.
+  * A corrected rate is put on true time (1.2.0, hostclock.py): Timegrapher corrects it for the
+    microphone's clock against this computer's, and `run` learns from the server's answers how
+    fast that one runs.
   * Sound that clipped all the same is said (0.9.9): the share of the beats, as Timegrapher
     gives it, in the bench's own window and with the reading, the live view, and a test's
     summaries and result. Where most of the beats clipped the window says where to look. The

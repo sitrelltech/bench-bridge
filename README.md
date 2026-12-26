@@ -36,6 +36,9 @@ readings.
 - **Nothing done to the watch's sound.** Windows and a computer's maker put sound effects for
   calls on every microphone. The bridge turns them off on the stands' microphones (see "The
   computer's own sound effects").
+- **A rate on true time.** Timegrapher corrects a rate for the microphone's clock against the
+  computer's. The bridge learns how fast the computer's own clock runs, and corrects for that too
+  (see "This computer's own clock").
 - **A recording that breaks off starts again**, as when Windows' own sound engine crashes, which
   ends every recording on the computer (see "When a recording breaks off").
 - **How the microphones stand.** Staff see in the back office whether each stand's microphone is
@@ -519,6 +522,33 @@ part of a second.
 `bench-bridge effects back` puts all of that back as it was and leaves it so, and `bench-bridge
 effects off` turns it off again. Close the running bridge before either.
 
+## This computer's own clock
+
+Timegrapher finds out how fast the microphone's clock runs and corrects the rate for it, by the USB
+lines it hears in the sound or by the correction `bench-bridge clock` measured. Both compare the
+microphone with the computer, and a computer's clock is off too, by some parts per million. 10 of
+them are 0.9 seconds a day on every rate, whichever watch and whichever microphone. That Windows
+sets the time from the internet does not help: the clock runs as fast as before in between. One
+bench computer's ran 11.9 ppm fast, and every corrected rate read 1.0 s/d low there.
+
+Since 1.2.0 the bridge learns how fast it runs, with nobody doing anything. While `run` waits for
+work it reads the server's public health answer every 20 seconds, which says what time it is there,
+and sees over the hours how far this computer gets ahead of it, or falls behind. A server's clock is
+kept right by network time. After three hours of that, in one day or over several, it is known to a
+fraction of a ppm, and from then on every corrected rate goes out with it added: a reading's, which
+says so ("this computer's own clock 11.9 ppm fast"), and each hour's of a finished Power Reserve
+Test. `bench-bridge status` says what is known.
+
+- A rate Timegrapher could not correct for the microphone's clock is left as it is.
+- The live view, and a test's running figures and trend, stay on the microphone's own clock.
+- Until it is known, or where what was heard does not agree, rates go out as Timegrapher gave them.
+- The clock of the USB port is taken to be the computer's own, as it is where the port belongs to
+  the computer itself. A dock or an added card can have a USB controller with a clock of its own:
+  plug the microphones into the computer.
+- A correction typed into Timegrapher by hand is taken for one measured on this computer.
+- The server's health answer has to give its time, as `timestamp`. With one that does not, nothing
+  is learned and nothing changes.
+
 ## When a recording breaks off
 
 A recording can end with an error in the middle: its microphone was pulled out or lost its power
@@ -601,7 +631,7 @@ leave the rate with none. 50 seconds is the least that gives one.
 | `bench-bridge stations [list\|add\|set\|check\|remove]` | This bench's stands and their microphones (see Stations above) |
 | `bench-bridge gain [status\|on\|off]` | Each stand's microphone as it stands now, its level and its automatic gain; and whether the bridge sets them as a take begins (it does unless switched off, see "Sound that clips") |
 | `bench-bridge effects [status\|off\|back]` | The sound effects this computer puts on each stand's microphone; and whether the bridge turns them off (it does unless they were put `back`, see "The computer's own sound effects") |
-| `bench-bridge status` | What this bench is set up for. `--check` also asks the server |
+| `bench-bridge status` | What this bench is set up for, and what is known of this computer's own clock. `--check` also asks the server |
 | `bench-bridge timegrapher [PATH]` | Which Timegrapher this bench runs, and whether it can stop a Power Reserve Test early. With the full path to another `timegrapher.exe`, it checks that program and uses it from now on; the token and everything else are kept. Restart the bridge afterwards |
 | `bench-bridge --version` | The version, the copyright line and the licence notice |
 
@@ -627,6 +657,7 @@ Both are for trying the chain out with no microphone.
 | `%LOCALAPPDATA%\bench-bridge\install_id` | This install's own id, sent with every call of `run`, so the server names as this computer's only the tests it took |
 | `%LOCALAPPDATA%\bench-bridge\levels.json` | For each microphone the bridge has turned down, the level it found it at and the one it left it at |
 | `%LOCALAPPDATA%\bench-bridge\effects.json` | For each microphone the bridge has turned sound effects off on, what was there: `bench-bridge effects back` puts it back |
+| `%LOCALAPPDATA%\bench-bridge\clock.json` | How far this computer's clock was ahead of the server's, for each ten minutes of the last 24 hours in which `run` waited for work |
 | `%LOCALAPPDATA%\bench-bridge\unsent_fails.json` | A Power Reserve run's failure the server has not been told of yet (a start that failed, a recorder that ended with no result), sent on every round until it is, also after a restart |
 | `%LOCALAPPDATA%\bench-bridge\bridge.log` | What the bridge did. Never the token |
 | `%LOCALAPPDATA%\bench-bridge\bridge.lock` | The lock that keeps one bridge at a time. Windows lets go of it when the bridge ends, however it ends |
@@ -642,7 +673,7 @@ Ten calls, all started by the bridge, all with `Authorization: Bearer <token>`:
 |---|---|
 | `GET /api/v1/bench/hello` | Is the token accepted, and which bench and shop is this; and, asked again after the server could not be reached, which Power Reserve Tests the server has open on this bench, so one this computer has no record of is failed |
 | `GET /api/v1/bench/orders/{number}/watches` | The watches on one open order: number, brand, model, movement, and the lift angle the server holds for the watch (or none) |
-| `POST /api/v1/bench/readings` | One reading: rate, amplitude and beat error with each plus-or-minus Timegrapher gave, the position, the length, the beat rate, the lift angle and whether it was the default, whether the rate was corrected for the microphone's clock, Timegrapher's conditions, the share of the beats whose sound clipped where it noted one (`clipped_fraction`, 0.9.9), and its version |
+| `POST /api/v1/bench/readings` | One reading: rate, amplitude and beat error with each plus-or-minus Timegrapher gave, the position, the length, the beat rate, the lift angle and whether it was the default, whether the rate was corrected for the microphone's clock and by what, Timegrapher's words for it and what was added for this computer's own clock (1.2.0), Timegrapher's conditions, the share of the beats whose sound clipped where it noted one (`clipped_fraction`, 0.9.9), and its version |
 | `POST /api/v1/bench/requests/claim` | `run` only, every couple of seconds: is there a reading to take? It says this bench's position and length; the answer is nothing, or one request, with the lift angle to use (or none). Only a position, a number of seconds and a lift angle inside Timegrapher's range ever reach its command line; anything else is refused as a bad request |
 | `POST /api/v1/bench/requests/{id}/progress` | `run` only, about once a second while Timegrapher listens: still listening, with the live view (up to 400 beats of three numbers each, and up to twelve running figures, among them the beat rate heard as Timegrapher gives it: `bph_measured`, which it works out from the rate, and `bph_heard`, the rate it names where it is not the one listened at; and `clipped_fraction`, the share of the beats whose sound clipped, where it notes one; only to a server that says it takes it). The answer says when staff cancelled |
 | `POST /api/v1/bench/requests/{id}/fail` | `run` only: the reading could not be taken, or a Power Reserve run could not start or ended with no result, with one short code from a fixed list (never Timegrapher's own words) |
@@ -652,7 +683,8 @@ Ten calls, all started by the bridge, all with `Authorization: Bearer <token>`:
 | `POST /api/v1/bench/runs/{id}/result` | `run`, when a recorder ends: Timegrapher's power-reserve document, with the lift angle it used, its version and the beat rate, and since 0.9.9 the share of the beats whose sound clipped, in the first read (`first_read_clipped_fraction`), over the whole run (`clipped_fraction`) and in each hour (its own `clipped_fraction`), each only where there is one; and `resend`, for a result the server refused. Safe to send again |
 
 Before each session it also reads the server's public `GET /api/health`, without the token,
-and refuses a server that is not the copy this bench was set up for. A figure Timegrapher did
+and refuses a server that is not the copy this bench was set up for. Since 1.2.0 `run` reads it
+again every 20 seconds while it waits for work, for the time it gives. A figure Timegrapher did
 not give (no regular beat; no plus-or-minus on a short reading; from 1.2, no beat rate where
 no watch was heard, and figures gone blank for a moment mid-run) is not sent, or goes as null
 in a trend or an hour, and nothing is ever filled in or carried over from an earlier reading.
@@ -687,7 +719,7 @@ is slow. Each must end at the rate the watch beats at, or ask for another listen
 `tests/test_run.py` holds `run`, `tests/test_live.py` the live view, `tests/test_power_reserve.py`
 the Power Reserve Tests, `tests/test_first_read.py` what settles a test's beat rate,
 `tests/test_gain.py` the setting of the microphones, `tests/test_effects.py` the sound effects taken
-off them,
+off them, `tests/test_hostclock.py` what is learned of the computer's clock,
 `tests/test_breaks_off.py` what starts again by itself, `tests/test_microphones.py` what the server
 is told of the microphones and `tests/test_stand_in.py` the stand-in's own promises to the other
 tests. No test touches a real microphone, or this computer's log:

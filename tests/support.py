@@ -70,6 +70,7 @@ class FakeServer:
         self.requests = []           # (method, path, headers, body)
         self.readings = {}           # reading_key -> body
         self.instance = "test-copy"
+        self.now = None              # what gives the health answer's timestamp (1.2.0); None: it has none
         self.watches = list(WATCHES)
         self.switch_on = True
         self.status_for_post = None  # force a status for POST /readings
@@ -183,7 +184,8 @@ class FakeServer:
                 if server.redirect_to:
                     return self._send(302, {}, {"Location": server.redirect_to + self.path})
                 if self.path == "/api/health":
-                    return self._send(200, {"status": "healthy", "instance": server.instance})
+                    return self._send(200, {"status": "healthy", "instance": server.instance,
+                                            **({"timestamp": server.now()} if server.now else {})})
                 if not self.path.startswith("/api/v1/bench/"):
                     return self._send(404, {"detail": "Not Found"})
                 if not server.switch_on:
@@ -391,12 +393,13 @@ class Bench:
     @staticmethod
     def _forget_the_sound() -> None:
         """What the bridge knows of this computer's microphones and of its sound engine (1.1.0)."""
-        from bench_bridge import effects, engine, microphones, runs
+        from bench_bridge import effects, engine, hostclock, microphones, runs
         for kept in (effects._said, effects._refused, engine._known, microphones._known, microphones._said,
                      runs.start_again, runs._broken_off):
             kept.clear()
         engine._not_before = 0.0
         microphones.forget_told()
+        hostclock.forget()                      # and of its clock (1.2.0)
 
     def __exit__(self, *exc):
         import logging
