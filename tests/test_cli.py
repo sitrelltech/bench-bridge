@@ -19,8 +19,11 @@ What these hold:
   * what Timegrapher did not give is not sent.
 """
 
+import io
 import json
+import sys
 import unittest
+from unittest import mock
 
 import support
 from bench_bridge import config, outbox
@@ -61,11 +64,13 @@ class TestSetup(CliCase):
     def test_a_terminal_with_nobody_typing_does_not_crash_setup(self):
         # The first real run: the terminal looked interactive, setup asked a question,
         # and the input had already ended. Every question now takes "" for an answer.
+        # The ended input is the test's own: this run's may be one that never ends, and wait for good.
         from bench_bridge import cli
         cli._interactive = lambda: True
         try:
-            code, text = self.bench.run("setup", "--server", self.server.url, "--token-file",
-                                        str(self.bench.token_file()), "--no-clock")
+            with mock.patch.object(sys, "stdin", io.StringIO("")):
+                code, text = self.bench.run("setup", "--server", self.server.url, "--token-file",
+                                            str(self.bench.token_file()), "--no-clock")
         finally:
             cli._interactive = lambda: False
         self.assertEqual(code, 0, text)
@@ -223,7 +228,8 @@ class TestRead(CliCase):
         from bench_bridge import cli
         cli._interactive = lambda: True
         try:
-            code, text = self.bench.run("read", "3001")
+            with mock.patch.object(sys, "stdin", io.StringIO("")):       # not this run's, which may never end
+                code, text = self.bench.run("read", "3001")
         finally:
             cli._interactive = lambda: False
         self.assertEqual(code, 2, text)
